@@ -22,6 +22,11 @@ public class VpnIntegrationTest {
     @Before public void setup()throws Exception {
         context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         if(android.os.Build.VERSION.SDK_INT>=33)UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).executeShellCommand("pm grant io.github.companyvpn android.permission.POST_NOTIFICATIONS");
+        // Verify emulator-to-host reachability before testing any VPN behavior.
+        try(Socket probe=new Socket()) {
+            probe.connect(new InetSocketAddress("10.0.2.2",27601),10000);probe.setSoTimeout(10000);
+            assertTrue(new BufferedReader(new InputStreamReader(probe.getInputStream())).readLine().startsWith("SSH-"));
+        }
         Profile p=new Profile();p.servers.clear();int[] ports={27601,27602,27604,27605};
         for(int i=0;i<4;i++){Profile.Server s=new Profile.Server();s.host=i==0?"10.0.2.2":"127.0.0.1";s.port=ports[i];s.user="user"+i;s.password="fixture-password-"+i;p.servers.add(s);}
         new ProfileStore(context).save(p);

@@ -13,6 +13,7 @@ for attempt in 1 2 3; do
     if [ "$attempt" -lt 3 ]; then sleep 10; fi
 done
 timeout 15s adb logcat -d > release-artifacts/emulator-logcat.txt 2>&1 || true
+grep 'CompanyConnect:' release-artifacts/emulator-logcat.txt || true
 timeout 15s adb shell dumpsys connectivity > release-artifacts/emulator-connectivity.txt 2>&1 || true
 timeout 15s adb shell dumpsys activity services io.github.companyvpn > release-artifacts/emulator-service.txt 2>&1 || true
 timeout 15s adb exec-out screencap -p > release-artifacts/android-screen.png 2>/dev/null || true

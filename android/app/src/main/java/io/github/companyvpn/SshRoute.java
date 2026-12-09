@@ -50,13 +50,14 @@ public final class SshRoute implements AutoCloseable {
             session.setServerAliveInterval(15000);session.setServerAliveCountMax(3);
             session.setSocketFactory(new SocketFactory() {
                 public Socket createSocket(String h,int p) throws IOException {
-                    Socket socket=new Socket();sockets.add(socket);
+                    Socket socket=first&&network!=null?network.getSocketFactory().createSocket():new Socket();
+                    sockets.add(socket);
                     try {
                         if(closed)throw new IOException("Connection cancelled.");
-                        // A plain Socket is lazy: bind first so protect() receives an allocated file descriptor.
-                        socket.bind(new InetSocketAddress(0));
+                        // Allocate the descriptor without binding an IPv6 wildcard address. Mark protection
+                        // after the underlying Network binding, so its fwmark remains outside the VPN.
+                        socket.setTcpNoDelay(true);
                         if(!vpn.protect(socket))throw new IOException("Cannot protect SSH socket from VPN routing.");
-                        if(first&&network!=null)network.bindSocket(socket);
                         InetAddress address=first&&network!=null?network.getAllByName(h)[0]:InetAddress.getByName(h);
                         socket.connect(new InetSocketAddress(address,p),15000);socket.setTcpNoDelay(true);return socket;
                     }catch(IOException e){socket.close();sockets.remove(socket);throw e;}
