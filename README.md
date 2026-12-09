@@ -198,6 +198,7 @@ Existing local installations can still read the older two-server settings format
 | Browser cannot access its profile | Check browser packaging restrictions. Snap/Flatpak confinement may prevent access to the default profile directory. |
 | HTTPS certificate error | Check the site's certificate and your organization's trusted CA configuration. The app keeps browser certificate checks enabled. |
 | Keycloak stays on “Loading the Admin UI” | Confirm the tunnel is connected, then inspect the browser Console and Network tabs for failed scripts, iframe, hostname or authentication requests. A reachable HTML page alone does not confirm that the admin UI initialized. |
+| Android company hostnames do not resolve | Use Automatic/Off for Android Private DNS and disable a manually configured public Secure DNS provider in the browser when your company requires private DNS. |
 | Qt fails to start | Confirm a working graphical session. For an `xcb` plugin dependency error, check the Linux dependencies listed in the [Qt installation documentation](https://doc.qt.io/qtforpython-6/gettingstarted.html). |
 
 ## Development
@@ -249,6 +250,6 @@ cd android
 gradle :app:assembleRelease :app:lintRelease
 ```
 
-The native source is fetched at a pinned revision with pinned submodules. Generated libraries and license notices are not checked into Git. Sign the unsigned release APK with your own private Android keystore using `zipalign` and `apksigner`; never commit signing keys. Published APKs retain the same release key for future updates. The CI workflow also runs the VPN in an Android emulator against a disposable four-hop SSH fixture, with no company network or deployment credentials.
+The native source is fetched at a pinned revision with pinned submodules. Generated libraries and license notices are not checked into Git. Sign the unsigned release APK with your own private Android keystore using `zipalign` and `apksigner`; never commit signing keys. Published APKs retain the same release key for future updates. See [the release checklist](docs/RELEASING.md) for package checks, signing and publication. The CI workflow also runs the VPN in an Android emulator against a disposable four-hop SSH fixture, with no company network or deployment credentials.
 
 For bug reports, include your OS/app/Python versions and sanitized activity or error messages. Leave out passwords, tokens, private keys and personal server addresses.
