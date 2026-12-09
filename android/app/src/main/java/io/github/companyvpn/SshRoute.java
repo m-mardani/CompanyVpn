@@ -44,6 +44,7 @@ public final class SshRoute implements AutoCloseable {
             final boolean first=previous==null;
             Session session=jsch.getSession(endpoint.user,host,port);sessions.add(session);
             session.setHostKeyAlias(endpoint.alias());session.setPassword(endpoint.password);
+            session.setUserInfo(new PasswordPrompt(endpoint.password));
             session.setConfig("StrictHostKeyChecking","yes");
             session.setConfig("PreferredAuthentications","password,keyboard-interactive");
             session.setServerAliveInterval(15000);session.setServerAliveCountMax(3);
@@ -65,6 +66,19 @@ public final class SshRoute implements AutoCloseable {
         }
         if(closed)throw new IOException("Connection cancelled.");
         synchronized(this) { socks=new SocksServer(previous);socks.start(); }
+    }
+    private static final class PasswordPrompt implements UserInfo, UIKeyboardInteractive {
+        final String password;PasswordPrompt(String p){password=p;}
+        public String getPassphrase(){return null;}public String getPassword(){return password;}
+        public boolean promptPassword(String message){return true;}public boolean promptPassphrase(String message){return false;}
+        public boolean promptYesNo(String message){return false;}public void showMessage(String message){}
+        public String[] promptKeyboardInteractive(String destination,String name,String instruction,String[] prompts,boolean[] echo){
+            String[] answers=new String[prompts.length];
+            for(int i=0;i<prompts.length;i++) {
+                if(echo[i]||!prompts[i].toLowerCase(java.util.Locale.ROOT).contains("password"))return null;
+                answers[i]=password;
+            }return answers;
+        }
     }
     public boolean healthy(){return !closed&&!sessions.isEmpty()&&sessions.stream().allMatch(Session::isConnected);}
     public void close() {

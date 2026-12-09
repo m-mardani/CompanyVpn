@@ -19,7 +19,7 @@ public final class Profile {
         if(servers.isEmpty()) throw new IllegalArgumentException("Add at least one SSH server.");
         for(int i=0;i<servers.size();i++) {
             Server s=servers.get(i);
-            if(s.host.isBlank()||s.host.contains("\n")||s.host.contains(" ")||s.user.isBlank()||s.password.isEmpty()||s.port<1||s.port>65535)
+            if(s.host.trim().isEmpty()||s.host.contains("\n")||s.host.contains(" ")||s.user.trim().isEmpty()||s.password.isEmpty()||s.port<1||s.port>65535)
                 throw new IllegalArgumentException("Complete the host, port, username and password for server "+(i+1)+".");
         }
     }

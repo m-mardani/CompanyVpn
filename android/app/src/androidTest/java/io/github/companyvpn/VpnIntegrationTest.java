@@ -22,8 +22,19 @@ public class VpnIntegrationTest {
         Profile p=new Profile();p.servers.clear();int[] ports={27601,27602,27604,27605};
         for(int i=0;i<4;i++){Profile.Server s=new Profile.Server();s.host=i==0?"10.0.2.2":"127.0.0.1";s.port=ports[i];s.user="user"+i;s.password="fixture-password-"+i;p.servers.add(s);}
         new ProfileStore(context).save(p);assertEquals(4,new ProfileStore(context).load().servers.size());
+        try(FileInputStream in=new FileInputStream(new File(context.getNoBackupFilesDir(),"profile.enc"))) {
+            byte[] data=new byte[8192];int n=in.read(data);String encrypted=new String(data,0,n,java.nio.charset.StandardCharsets.ISO_8859_1);
+            assertFalse(encrypted.contains("fixture-password"));assertFalse(encrypted.contains("10.0.2.2"));
+        }
     }
     @After public void cleanup()throws Exception {context.startService(new Intent(context,CompanyVpnService.class).setAction(CompanyVpnService.STOP));Thread.sleep(1500);new ProfileStore(context).clear();}
+    @Test public void wrongPasswordStopsWithoutReconnecting()throws Exception {
+        Profile p=new ProfileStore(context).load();p.servers.get(0).password="deliberately-wrong-fixture-password";new ProfileStore(context).save(p);
+        context.startForegroundService(new Intent(context,CompanyVpnService.class));
+        long until=System.currentTimeMillis()+30000;
+        do {Thread.sleep(200);}while((CompanyVpnService.active||!CompanyVpnService.status.contains("failed"))&&System.currentTimeMillis()<until);
+        assertFalse(CompanyVpnService.active);assertTrue(CompanyVpnService.status,CompanyVpnService.status.contains("failed"));
+    }
     @Test public void wholeDeviceTcpDnsFourHopsAndDisconnect()throws Exception {
         context.startActivity(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
