@@ -9,7 +9,7 @@ for attempt in 1 2 3; do
     (cd android && gradle --no-daemon :app:connectedDebugAndroidTest) 2>&1 | tee "release-artifacts/device-test-${attempt}.log"
     result=${PIPESTATUS[0]}
     if [ "$result" -eq 0 ]; then break; fi
-    if ! rg -q 'Received status code 429|Could not download.*jar|Connection reset|Read timed out' "release-artifacts/device-test-${attempt}.log"; then break; fi
+    if ! grep -Eq 'Received status code 429|Could not download.*jar|Connection reset|Read timed out' "release-artifacts/device-test-${attempt}.log"; then break; fi
     if [ "$attempt" -lt 3 ]; then sleep 10; fi
 done
 timeout 15s adb logcat -d > release-artifacts/emulator-logcat.txt 2>&1 || true

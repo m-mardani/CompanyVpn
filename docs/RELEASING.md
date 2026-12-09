@@ -42,7 +42,7 @@ unset APK_STOREPASS
 apksigner verify --verbose --print-certs CompanyConnect-0.2.0-android.apk
 ```
 
-Verify the certificate fingerprint against the previous release before distributing updates. Inspect every native library for 16 KB ELF and APK entry alignment. No unsigned APK, debug APK, test credentials, signing key or password file belongs in the published release.
+Verify the certificate fingerprint against the previous release before distributing updates. Inspect every native library for 16 KB ELF and APK entry alignment. No unsigned APK, debug APK, deployment credentials, signing key or password file belongs in the published release.
 
 ## Publish
 
