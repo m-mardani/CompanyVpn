@@ -74,6 +74,9 @@ public final class CompanyVpnService extends VpnService {
                     if(!stopping.get())throw new IOException("Connection interrupted.");
                 }catch(Exception e) {
                     if(stopping.get())break;
+                    String diagnostic=e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage());
+                    for(Profile.Server endpoint:profile.servers)if(!endpoint.password.isEmpty())diagnostic=diagnostic.replace(endpoint.password,"[hidden]");
+                    android.util.Log.w("CompanyConnect",diagnostic.substring(0,Math.min(diagnostic.length(),500)));
                     if(TProxyService.TProxyIsRunning())TProxyService.TProxyStopService();
                     if(route!=null)route.close();route=null;
                     if(e instanceof com.jcraft.jsch.JSchException && (e.getMessage().contains("Auth fail")||e.getMessage().contains("HostKey")||e.getMessage().contains("reject HostKey")))throw e;
