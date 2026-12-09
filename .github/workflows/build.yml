@@ -30,6 +30,7 @@ jobs:
           - os: macos-15-intel
             name: macos-x64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - name: Fetch source archive (supports SHA-256 repositories)
         shell: python
@@ -145,13 +146,14 @@ jobs:
             adb shell settings put global private_dns_mode off
             cd android && gradle --no-daemon :app:connectedDebugAndroidTest
       - name: Collect APK and test evidence
+        timeout-minutes: 2
         if: always()
         run: |
           mkdir -p release-artifacts
           cp android/app/build/outputs/apk/release/*unsigned.apk release-artifacts/CompanyConnect-0.2.0-android-unsigned.apk 2>/dev/null || true
           cp /tmp/android-vpn-forwards.json release-artifacts/ 2>/dev/null || true
           cp /tmp/ssh-fixture.log release-artifacts/ 2>/dev/null || true
-          adb logcat -d > release-artifacts/emulator-logcat.txt 2>/dev/null || true
+          timeout 15s adb logcat -d > release-artifacts/emulator-logcat.txt 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

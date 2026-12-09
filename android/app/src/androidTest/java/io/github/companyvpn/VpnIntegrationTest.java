@@ -19,6 +19,7 @@ public class VpnIntegrationTest {
     }
     @Before public void setup()throws Exception {
         context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        if(android.os.Build.VERSION.SDK_INT>=33)UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).executeShellCommand("pm grant io.github.companyvpn android.permission.POST_NOTIFICATIONS");
         Profile p=new Profile();p.servers.clear();int[] ports={27601,27602,27604,27605};
         for(int i=0;i<4;i++){Profile.Server s=new Profile.Server();s.host=i==0?"10.0.2.2":"127.0.0.1";s.port=ports[i];s.user="user"+i;s.password="fixture-password-"+i;p.servers.add(s);}
         new ProfileStore(context).save(p);assertEquals(4,new ProfileStore(context).load().servers.size());
