@@ -58,7 +58,7 @@ jobs:
           python-version: '3.12'
       - name: Linux GUI libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxkbcommon-x11-0
       - name: Install build dependencies (static OpenSSL for Intel macOS)
         env:
           OPENSSL_STATIC: '1'
@@ -79,6 +79,7 @@ jobs:
           path: |
             release-artifacts/*
             build/smoke-report.json
+            build/installed-smoke.json
           if-no-files-found: error
   android:
     if: github.event_name == 'push' || inputs.android

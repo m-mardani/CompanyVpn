@@ -39,20 +39,35 @@ def main():
         (desktop/'company-connect.desktop').write_text('[Desktop Entry]\nType=Application\nName=Company Connect\nExec=company-connect\nIcon=company-connect\nTerminal=false\nCategories=Network;\n')
         icons=stage/'usr/share/icons/hicolor/scalable/apps';icons.mkdir(parents=True)
         shutil.copy2(ROOT/'icon.svg',icons/'company-connect.svg')
-        (stage/'DEBIAN/control').write_text(f'Package: company-connect\nVersion: {VERSION}\nArchitecture: {arch}\nMaintainer: CompanyVpn contributors\nDepends: libc6 (>= 2.35), libgl1, libegl1, libopengl0, libxkbcommon0\nSection: net\nPriority: optional\nHomepage: https://github.com/m-mardani/CompanyVpn\nDescription: Desktop SSH routes for company network access\n Includes the Python runtime and Qt desktop interface.\n')
-        run('dpkg-deb','--root-owner-group','--build',stage,output/f'CompanyConnect-{VERSION}-ubuntu-{arch}.deb')
+        (stage/'DEBIAN/control').write_text(f'Package: company-connect\nVersion: {VERSION}\nArchitecture: {arch}\nMaintainer: CompanyVpn contributors\nDepends: libc6 (>= 2.35), libgl1, libegl1, libopengl0, libxkbcommon0, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-image0, libxcb-render-util0, libxcb-xinerama0\nSection: net\nPriority: optional\nHomepage: https://github.com/m-mardani/CompanyVpn\nDescription: Desktop SSH routes for company network access\n Includes the Python runtime and Qt desktop interface.\n')
+        package=output/f'CompanyConnect-{VERSION}-ubuntu-{arch}.deb'
+        run('dpkg-deb','--root-owner-group','--build',stage,package)
+        installed=build/'deb-extracted';shutil.rmtree(installed,ignore_errors=True)
+        run('dpkg-deb','--extract',package,installed)
+        run(installed/'opt/company-connect/CompanyConnect','--smoke-test','--smoke-report',build/'installed-smoke.json',timeout=90)
     elif sys.platform=='darwin':
         stage=build/'dmg';shutil.rmtree(stage,ignore_errors=True);stage.mkdir()
         shutil.copytree(ROOT/'dist/CompanyConnect.app',stage/'CompanyConnect.app',symlinks=True)
         (stage/'Applications').symlink_to('/Applications')
         run('codesign','--verify','--deep','--strict',stage/'CompanyConnect.app')
         arch='arm64' if platform.machine()=='arm64' else 'x64'
-        run('hdiutil','create','-volname','Company Connect','-srcfolder',stage,'-ov','-format','UDZO',output/f'CompanyConnect-{VERSION}-macos-{arch}.dmg')
+        package=output/f'CompanyConnect-{VERSION}-macos-{arch}.dmg'
+        run('hdiutil','create','-volname','Company Connect','-srcfolder',stage,'-ov','-format','UDZO',package)
+        mounted=build/'dmg-mounted';mounted.mkdir(exist_ok=True)
+        run('hdiutil','attach',package,'-nobrowse','-readonly','-mountpoint',mounted)
+        try:run(mounted/'CompanyConnect.app/Contents/MacOS/CompanyConnect','--smoke-test','--smoke-report',build/'installed-smoke.json',timeout=90)
+        finally:run('hdiutil','detach',mounted)
     else:
         os.environ['COMPANY_CONNECT_VERSION']=VERSION
         candidates=[shutil.which('ISCC.exe'),str(Path(os.environ.get('PROGRAMFILES(X86)','C:/Program Files (x86)'))/'Inno Setup 6/ISCC.exe')]
         compiler=next((x for x in candidates if x and Path(x).exists()),None)
         if not compiler:raise RuntimeError('Inno Setup compiler not found')
         run(compiler,ROOT/'packaging/windows.iss')
+        if os.environ.get('CI'):
+            installed=(build/'installed').resolve()
+            package=output/f'CompanyConnect-{VERSION}-windows-x64-setup.exe'
+            run(package,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',f'/DIR={installed}',timeout=120)
+            try:run(installed/'CompanyConnect.exe','--smoke-test','--smoke-report',build/'installed-smoke.json',timeout=90)
+            finally:run(installed/'unins000.exe','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',timeout=120)
     print('Native installer build and offline GUI smoke check succeeded.')
 if __name__=='__main__':main()
