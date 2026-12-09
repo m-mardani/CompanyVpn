@@ -13,18 +13,18 @@ public final class SocksServer implements AutoCloseable {
     private final ServerSocket listener;
     private final Set<Socket> clients=ConcurrentHashMap.newKeySet();
     private final Set<Channel> channels=ConcurrentHashMap.newKeySet();
-    private final ExecutorService pool=Executors.newCachedThreadPool();
+    private final ExecutorService pool=new ThreadPoolExecutor(0,96,60,TimeUnit.SECONDS,new SynchronousQueue<>());
     private volatile boolean closed;
     public SocksServer(Session s)throws IOException {session=s;listener=new ServerSocket(0,128,InetAddress.getByName("127.0.0.1"));}
     public int port(){return listener.getLocalPort();}
-    public void start(){pool.execute(()->{while(!closed)try {Socket c=listener.accept();clients.add(c);pool.execute(()->serve(c));}catch(IOException e){if(!closed)close();}});}
+    public void start(){pool.execute(()->{while(!closed)try {Socket c=listener.accept();clients.add(c);try{pool.execute(()->serve(c));}catch(RejectedExecutionException full){clients.remove(c);c.close();}}catch(IOException e){if(!closed)close();}});}
     private static void reply(OutputStream out,int code)throws IOException {out.write(new byte[]{5,(byte)code,0,1,0,0,0,0,0,0});out.flush();}
     public static String readAddress(DataInputStream in,int type)throws IOException {
         if(type==3){int n=in.readUnsignedByte();if(n==0)throw new IOException("Empty host");byte[] b=new byte[n];in.readFully(b);return new String(b,StandardCharsets.US_ASCII);}
         int n=type==1?4:type==4?16:0;if(n==0)throw new IOException("Unsupported address");byte[] b=new byte[n];in.readFully(b);return InetAddress.getByAddress(b).getHostAddress();
     }
     private void serve(Socket socket) {
-        ChannelDirectTCPIP channel=null;
+        ChannelDirectTCPIP channel=null;boolean connected=false;
         try {
             socket.setSoTimeout(20000);socket.setTcpNoDelay(true);DataInputStream in=new DataInputStream(socket.getInputStream());OutputStream out=socket.getOutputStream();
             if(in.readUnsignedByte()!=5)return;int n=in.readUnsignedByte();boolean noAuth=false;
@@ -37,9 +37,9 @@ public final class SocksServer implements AutoCloseable {
             channel.setOrgIPAddress("127.0.0.1");channel.setOrgPort(socket.getPort());
             // Delay remote data until after the SOCKS success reply, including servers that send a banner immediately.
             GateOutput gate=new GateOutput(out);channel.setInputStream(in,true);channel.setOutputStream(gate,true);
-            channel.connect(20000);reply(out,0);gate.open();socket.setSoTimeout(0);
+            channel.connect(20000);reply(out,0);connected=true;gate.open();socket.setSoTimeout(0);
             while(!closed&&!socket.isClosed()&&channel.isConnected()&&!channel.isClosed())Thread.sleep(100);
-        }catch(Exception e){try{reply(socket.getOutputStream(),1);}catch(IOException ignored){}}
+        }catch(Exception e){try{if(!connected)reply(socket.getOutputStream(),1);}catch(IOException ignored){}}
         finally {if(channel!=null){channel.disconnect();channels.remove(channel);}clients.remove(socket);try{socket.close();}catch(IOException ignored){}}
     }
     static final class GateOutput extends OutputStream {

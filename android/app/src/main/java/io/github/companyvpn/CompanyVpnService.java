@@ -55,7 +55,7 @@ public final class CompanyVpnService extends VpnService {
         File config=new File(getNoBackupFilesDir(),"tunnel.yml");
         String yaml="tunnel:\n  name: company0\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fc00::1'\n  icmp: 'off'\n"+
             "socks5:\n  address: 127.0.0.1\n  port: "+current.socks().port()+"\n  udp: 'udp'\n"+
-            "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 100.64.0.0\n  netmask: 255.192.0.0\n  cache-size: 10000\n"+
+            "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 198.19.0.0\n  netmask: 255.255.0.0\n  cache-size: 10000\n"+
             "misc:\n  log-level: warn\n  connect-timeout: 15000\n  read-write-timeout: 300000\n";
         try(FileOutputStream out=new FileOutputStream(config)){out.write(yaml.getBytes(StandardCharsets.UTF_8));}
         if(!TProxyService.TProxyStartService(config.getAbsolutePath(),tun.getFd()))throw new IOException("Could not start the VPN packet engine.");
