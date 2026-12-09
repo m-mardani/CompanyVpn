@@ -33,6 +33,7 @@ Build a route through one or more SSH servers, click **Connect**, and open your 
 | --- | --- |
 | Operating system | Linux desktop session; the connection guard and password bridge use Linux APIs |
 | Python | Python 3.10+ with PySide6 Widgets |
+| Git | A client with SHA-256 repository support; this GitHub repository uses SHA-256 |
 | SSH | OpenSSH client available at `/usr/bin/ssh` |
 | Password storage | PyGObject, libsecret introspection and a running Secret Service provider, such as GNOME Keyring |
 | Browser | Google Chrome or Chromium available as `google-chrome`, `chromium` or `chromium-browser` |
@@ -67,6 +68,8 @@ python3 -m venv --system-site-packages .venv
 ```
 
 `--system-site-packages` makes the distribution's PyGObject/libsecret bindings available inside the environment. Qt's Python packages are declared in [`requirements.txt`](requirements.txt).
+
+If cloning or pushing reports a hash-algorithm mismatch, use a current Git client and clone the repository again. A separately initialized local repository must use the same object format. See [GitHub's hash-algorithm guidance](https://docs.github.com/en/get-started/using-git/pushing-commits-to-a-remote-repository#dealing-with-hash-algorithm-mismatch-errors).
 
 ### 3. Launch
 
