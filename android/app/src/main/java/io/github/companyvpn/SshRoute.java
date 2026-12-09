@@ -22,19 +22,7 @@ public final class SshRoute implements AutoCloseable {
         JSch jsch=new JSch();File known=new File(vpn.getNoBackupFilesDir(),"known_hosts");
         if(!known.exists())known.createNewFile();jsch.setKnownHosts(known.getAbsolutePath());
         HostKeyRepository repository=jsch.getHostKeyRepository();
-        jsch.setHostKeyRepository(new HostKeyRepository() {
-            public synchronized int check(String host,byte[] key) {
-                int result=repository.check(host,key);
-                if(result==NOT_INCLUDED)try {repository.add(new HostKey(host,key),null);return OK;}catch(JSchException e){return CHANGED;}
-                return result;
-            }
-            public void add(HostKey k,UserInfo u){repository.add(k,u);}
-            public void remove(String h,String t){repository.remove(h,t);}
-            public void remove(String h,String t,byte[] k){repository.remove(h,t,k);}
-            public String getKnownHostsRepositoryID(){return repository.getKnownHostsRepositoryID();}
-            public HostKey[] getHostKey(){return repository.getHostKey();}
-            public HostKey[] getHostKey(String h,String t){return repository.getHostKey(h,t);}
-        });
+        jsch.setHostKeyRepository(new TofuHostKeys(repository));
         Session previous=null;
         for(int i=0;i<profile.servers.size();i++) {
             if(closed)throw new IOException("Connection cancelled.");
