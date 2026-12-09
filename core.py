@@ -237,6 +237,16 @@ class SystemKeyringVault(LibSecretVault):
             self.keyring.delete_password(self.SERVICE, self.ACCOUNT)
         except self.keyring.errors.PasswordDeleteError:
             pass
+        if sys.platform == "linux":
+            import secretstorage
+            connection = secretstorage.dbus_init()
+            collection = secretstorage.get_default_collection(connection)
+            if collection.is_locked():
+                collection.unlock()
+            for item in collection.search_items({"xdg:schema": "ir.companyconnect.Credentials", "profile": "default"}):
+                if item.is_locked():
+                    item.unlock()
+                item.delete()
 
 
 def SecretVault():
