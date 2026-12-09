@@ -59,10 +59,11 @@ jobs:
       - name: Linux GUI libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0
-      - run: python -m pip install -r requirements-build.txt
-      - name: Use self-contained cryptography wheels
-        run: |
-          python -m pip install --upgrade --force-reinstall --only-binary=:all: cryptography
+      - name: Install build dependencies (static OpenSSL for Intel macOS)
+        env:
+          OPENSSL_STATIC: '1'
+          CARGO_BUILD_JOBS: '3'
+        run: python -m pip install --no-cache-dir -r requirements-build.txt
       - name: Native route and interface tests
         env:
           QT_QPA_PLATFORM: offscreen
