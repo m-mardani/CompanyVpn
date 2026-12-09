@@ -22,7 +22,18 @@ public class VpnIntegrationTest {
         if(android.os.Build.VERSION.SDK_INT>=33)UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).executeShellCommand("pm grant io.github.companyvpn android.permission.POST_NOTIFICATIONS");
         Profile p=new Profile();p.servers.clear();int[] ports={27601,27602,27604,27605};
         for(int i=0;i<4;i++){Profile.Server s=new Profile.Server();s.host=i==0?"10.0.2.2":"127.0.0.1";s.port=ports[i];s.user="user"+i;s.password="fixture-password-"+i;p.servers.add(s);}
-        new ProfileStore(context).save(p);assertEquals(4,new ProfileStore(context).load().servers.size());
+        new ProfileStore(context).save(p);
+        Intent permission=VpnService.prepare(context);
+        if(permission!=null) {
+            context.startActivity(permission.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+            assertTrue("VPN consent dialog was not shown",device.wait(Until.hasObject(By.res("android:id/button1")),10000));
+            device.findObject(By.res("android:id/button1")).click();
+            long until=System.currentTimeMillis()+5000;
+            while(VpnService.prepare(context)!=null&&System.currentTimeMillis()<until)Thread.sleep(100);
+            assertNull("VPN permission not granted",VpnService.prepare(context));
+        }
+        assertEquals(4,new ProfileStore(context).load().servers.size());
         try(FileInputStream in=new FileInputStream(new File(context.getNoBackupFilesDir(),"profile.enc"))) {
             byte[] data=new byte[8192];int n=in.read(data);String encrypted=new String(data,0,n,java.nio.charset.StandardCharsets.ISO_8859_1);
             assertFalse(encrypted.contains("fixture-password"));assertFalse(encrypted.contains("10.0.2.2"));

@@ -53,6 +53,8 @@ public final class SshRoute implements AutoCloseable {
                     Socket socket=new Socket();sockets.add(socket);
                     try {
                         if(closed)throw new IOException("Connection cancelled.");
+                        // A plain Socket is lazy: bind first so protect() receives an allocated file descriptor.
+                        socket.bind(new InetSocketAddress(0));
                         if(!vpn.protect(socket))throw new IOException("Cannot protect SSH socket from VPN routing.");
                         if(first&&network!=null)network.bindSocket(socket);
                         InetAddress address=first&&network!=null?network.getAllByName(h)[0]:InetAddress.getByName(h);
