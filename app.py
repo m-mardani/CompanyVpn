@@ -7,10 +7,9 @@ import signal
 import subprocess
 import sys
 import threading
-import tempfile
-import hashlib
 
 from PySide6 import QtCore, QtGui, QtWidgets as W
+from single_instance import SingleInstance, InstanceUnavailable, show_existing_window
 from core import APP_DIR, Endpoint, Settings, SecretVault, TunnelController, browser_command, load_settings, save_settings
 
 STYLE = """
@@ -732,12 +731,16 @@ def main():
     if "--smoke-test" in sys.argv:
         from release_smoke import run
         return run(app, MainWindow, STYLE)
-    user_id = str(os.getuid()) if hasattr(os, "getuid") else hashlib.sha256(str(Path.home()).encode()).hexdigest()[:12]
-    lock = QtCore.QLockFile(str(Path(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir())) / f"company-connect-{user_id}.lock"))
-    if not lock.tryLock(0):
-        show_dialog(None, "Company Connect is already running. Open its window from the taskbar.")
-        return 0
+    window = None
+    instance = SingleInstance(lambda: show_existing_window(window) if window is not None else None)
+    try:
+        if not instance.start():
+            return 0
+    except InstanceUnavailable as error:
+        show_dialog(None, str(error))
+        return 1
     window = MainWindow(resume="--resume" in sys.argv)
+    app.aboutToQuit.connect(instance.close)
     signal.signal(signal.SIGTERM, lambda *_: window.close())
     signal.signal(signal.SIGINT, lambda *_: window.close())
     timer = QtCore.QTimer()

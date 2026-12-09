@@ -20,7 +20,7 @@ Build a route through one or more SSH servers, click **Connect**, and open your 
 ## Features
 
 - **An ordered server route:** add, remove, rename and reorder SSH servers. Direct single-server connections work too.
-- **One connection switch:** connect, cancel an attempt or disconnect the whole route.
+- **One connection switch:** connect, cancel an attempt or disconnect the whole route. Opening the desktop app again restores its existing window and keeps the current connection.
 - **Optional password storage:** remember credentials in your system keyring, or enter them for the current session.
 - **Automatic reconnection:** rebuild the route after a network interruption. Authentication failures and changed host keys stop the attempt.
 - **A separate company browser:** open Keycloak, Swagger or another internal website using a dedicated Chrome/Chromium profile.
