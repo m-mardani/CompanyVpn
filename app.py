@@ -7,6 +7,8 @@ import signal
 import subprocess
 import sys
 import threading
+import tempfile
+import hashlib
 
 from PySide6 import QtCore, QtGui, QtWidgets as W
 from core import APP_DIR, Endpoint, Settings, SecretVault, TunnelController, browser_command, load_settings, save_settings
@@ -676,7 +678,7 @@ class MainWindow(W.QMainWindow):
             return
         try:
             subprocess.Popen(browser_command(self.active_settings, url), stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
             self.log("Opened the site in the dedicated company browser.")
         except Exception as error:
             self.show_error(str(error))
@@ -725,7 +727,13 @@ def main():
     app.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
-    lock = QtCore.QLockFile(str(Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"company-connect-{os.getuid()}.lock"))
+    from version import VERSION
+    app.setApplicationVersion(VERSION)
+    if "--smoke-test" in sys.argv:
+        from release_smoke import run
+        return run(app, MainWindow, STYLE)
+    user_id = str(os.getuid()) if hasattr(os, "getuid") else hashlib.sha256(str(Path.home()).encode()).hexdigest()[:12]
+    lock = QtCore.QLockFile(str(Path(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir())) / f"company-connect-{user_id}.lock"))
     if not lock.tryLock(0):
         show_dialog(None, "Company Connect is already running. Open its window from the taskbar.")
         return 0

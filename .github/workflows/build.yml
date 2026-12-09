@@ -1,0 +1,71 @@
+name: Native packages
+on:
+  workflow_dispatch:
+    inputs:
+      android:
+        description: Build Android APK
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: ubuntu-amd64
+          - os: windows-2022
+            name: windows-x64
+          - os: macos-15
+            name: macos-arm64
+          - os: macos-15-intel
+            name: macos-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Fetch source archive (supports SHA-256 repositories)
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+        run: |
+          import io, os, pathlib, urllib.request, zipfile
+          request = urllib.request.Request('https://api.github.com/repos/'+os.environ['GH_REPO']+'/zipball/'+os.environ['GH_SHA'], headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'})
+          with urllib.request.urlopen(request) as response:
+              archive = zipfile.ZipFile(io.BytesIO(response.read()))
+          for entry in archive.infolist():
+              relative = pathlib.PurePosixPath(entry.filename).parts[1:]
+              if not relative: continue
+              target = pathlib.Path(*relative)
+              if '..' in relative: raise ValueError('Unsafe archive path')
+              if entry.is_dir(): target.mkdir(parents=True, exist_ok=True)
+              else:
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(archive.read(entry))
+                  target.chmod((entry.external_attr >> 16) & 0o777 or 0o644)
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Linux GUI libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0
+      - run: python -m pip install -r requirements-build.txt
+      - name: Native route and interface tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m unittest discover -s tests -p test_native.py -v
+          python -m unittest discover -s tests -p test_ui.py -v
+      - name: Build installer and test bundled application
+        run: python tools/build_desktop.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            release-artifacts/*
+            build/smoke-report.json
+          if-no-files-found: error

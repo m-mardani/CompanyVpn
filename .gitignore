@@ -23,3 +23,13 @@ preferences.json
 id_rsa
 id_ecdsa
 id_ed25519
+build/
+dist/
+release-artifacts/
+*.spec.local
+android/.gradle/
+android/local.properties
+android/app/libs/
+android/app/src/main/jniLibs/
+*.jks
+*.keystore

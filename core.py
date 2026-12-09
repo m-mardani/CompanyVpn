@@ -22,8 +22,21 @@ import time
 from urllib.parse import urlsplit
 
 APP_DIR = Path(__file__).resolve().parent
-DATA_DIR = Path.home() / ".local/share/company-connect"
-CONFIG_DIR = Path.home() / ".config/company-connect"
+
+
+def platform_paths(platform=None, home=None, environment=None):
+    platform, home = platform or sys.platform, Path(home or Path.home())
+    environment = os.environ if environment is None else environment
+    if platform == "win32":
+        root = Path(environment.get("LOCALAPPDATA", home / "AppData/Local")) / "CompanyConnect"
+        return root / "data", root / "config"
+    if platform == "darwin":
+        root = home / "Library/Application Support/CompanyConnect"
+        return root, root / "config"
+    return home / ".local/share/company-connect", home / ".config/company-connect"
+
+
+DATA_DIR, CONFIG_DIR = platform_paths()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -136,7 +149,7 @@ def save_settings(settings, path=None):
             os.unlink(temporary)
 
 
-class SecretVault:
+class LibSecretVault:
     """GNOME/libsecret; deliberately no plaintext fallback."""
     def __init__(self):
         import gi
@@ -146,8 +159,16 @@ class SecretVault:
         self.schema = Secret.Schema.new("ir.companyconnect.Credentials", Secret.SchemaFlags.NONE,
                                         {"profile": Secret.SchemaAttributeType.STRING})
 
+    def _read(self):
+        return self.api.password_lookup_sync(self.schema, {"profile": "default"}, None)
+
+    def _write(self, data):
+        if not self.api.password_store_sync(self.schema, {"profile": "default"}, self.api.COLLECTION_DEFAULT,
+                                            "Company Connect — local SSH passwords", json.dumps(data), None):
+            raise RuntimeError("Passwords could not be saved in the system keyring.")
+
     def load(self, settings):
-        result = self.api.password_lookup_sync(self.schema, {"profile": "default"}, None)
+        result = self._read()
         stored = self.decode(result, settings)
         return {server.credential_key(): stored[server.credential_key()] for server in settings.servers
                 if server.credential_key() in stored}
@@ -168,17 +189,63 @@ class SecretVault:
         return {}
 
     def save(self, settings, passwords):
-        existing = self.api.password_lookup_sync(self.schema, {"profile": "default"}, None)
+        existing = self._read()
         credentials = self.decode(existing, settings)
         allowed = {server.credential_key() for server in settings.servers}
         credentials.update({key: value for key, value in passwords.items() if key in allowed})
         data = {"version": 2, "credentials": credentials}
-        if not self.api.password_store_sync(self.schema, {"profile": "default"}, self.api.COLLECTION_DEFAULT,
-                                            "Company Connect — local SSH passwords", json.dumps(data), None):
-            raise RuntimeError("Passwords could not be saved in the system keyring.")
+        self._write(data)
 
     def clear(self):
         self.api.password_clear_sync(self.schema, {"profile": "default"}, None)
+
+
+class SystemKeyringVault(LibSecretVault):
+    """OS credential store: Keychain, Windows Credentials or Secret Service."""
+    SERVICE, ACCOUNT = "Company Connect", "route-credentials"
+
+    def __init__(self):
+        import keyring
+        self.keyring = keyring
+        backend = keyring.get_keyring()
+        if backend.priority <= 0 or type(backend).__module__.startswith("keyrings.alt"):
+            raise RuntimeError("A secure system credential store is unavailable. Use session-only passwords.")
+
+    def _read(self):
+        value = self.keyring.get_password(self.SERVICE, self.ACCOUNT)
+        if value is None and sys.platform == "linux":
+            # Read the original libsecret schema without requiring PyGObject in a bundle.
+            try:
+                import secretstorage
+                connection = secretstorage.dbus_init()
+                collection = secretstorage.get_default_collection(connection)
+                if collection.is_locked():
+                    collection.unlock()
+                for item in collection.search_items({"xdg:schema": "ir.companyconnect.Credentials", "profile": "default"}):
+                    if item.is_locked():
+                        item.unlock()
+                    return item.get_secret().decode()
+            except ImportError:
+                pass
+        return value
+
+    def _write(self, data):
+        self.keyring.set_password(self.SERVICE, self.ACCOUNT, json.dumps(data))
+
+    def clear(self):
+        try:
+            self.keyring.delete_password(self.SERVICE, self.ACCOUNT)
+        except self.keyring.errors.PasswordDeleteError:
+            pass
+
+
+def SecretVault():
+    if sys.platform == "linux" and not getattr(sys, "frozen", False):
+        try:
+            return LibSecretVault()
+        except (ImportError, ValueError):
+            pass
+    return SystemKeyringVault()
 
 
 class AskpassBroker:
@@ -354,7 +421,7 @@ def ssh_command(settings, index, connect_port, forward_port, known_hosts):
     return command
 
 
-class TunnelController(threading.Thread):
+class OpenSSHTunnelController(threading.Thread):
     def __init__(self, settings, passwords, on_state, on_log, on_finished=lambda: None, data_dir=DATA_DIR):
         super().__init__(name="company-tunnel", daemon=True)
         settings.validate()
@@ -518,7 +585,7 @@ def browser_command(settings, url, data_dir=DATA_DIR):
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("The website address is invalid.")
-    executable = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+    executable = find_browser()
     if not executable:
         raise RuntimeError("Chrome or Chromium was not found on this computer.")
     profile = Path(data_dir) / "browser-profile" / str(settings.socks_port)
@@ -527,3 +594,28 @@ def browser_command(settings, url, data_dir=DATA_DIR):
             "--proxy-bypass-list=<-loopback>", "--no-first-run", "--no-default-browser-check",
             "--disable-quic", "--disable-background-networking",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--new-window", url]
+
+
+def find_browser():
+    for name in ("google-chrome", "chromium", "chromium-browser", "msedge"):
+        if executable := shutil.which(name):
+            return executable
+    candidates = []
+    if sys.platform == "darwin":
+        for root in (Path("/Applications"), Path.home() / "Applications"):
+            candidates.extend((root / "Google Chrome.app/Contents/MacOS/Google Chrome",
+                               root / "Chromium.app/Contents/MacOS/Chromium"))
+    elif sys.platform == "win32":
+        for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            if root := os.environ.get(variable):
+                candidates.extend((Path(root) / "Google/Chrome/Application/chrome.exe",
+                                   Path(root) / "Microsoft/Edge/Application/msedge.exe"))
+    return next((str(path) for path in candidates if path.is_file()), None)
+
+
+def TunnelController(*args, **kwargs):
+    if (sys.platform == "linux" and not getattr(sys, "frozen", False)
+            and os.environ.get("COMPANY_CONNECT_BACKEND") != "native"):
+        return OpenSSHTunnelController(*args, **kwargs)
+    from native_transport import NativeTunnelController
+    return NativeTunnelController(*args, **kwargs)
