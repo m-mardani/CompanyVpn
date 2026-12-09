@@ -28,8 +28,14 @@ public class VpnIntegrationTest {
             assertFalse(encrypted.contains("fixture-password"));assertFalse(encrypted.contains("10.0.2.2"));
         }
     }
-    @After public void cleanup()throws Exception {context.startService(new Intent(context,CompanyVpnService.class).setAction(CompanyVpnService.STOP));Thread.sleep(1500);new ProfileStore(context).clear();}
+    @After public void cleanup()throws Exception {
+        context.startService(new Intent(context,CompanyVpnService.class).setAction(CompanyVpnService.STOP));
+        long until=System.currentTimeMillis()+15000;while(CompanyVpnService.active&&System.currentTimeMillis()<until)Thread.sleep(100);
+        assertFalse("VPN service failed to stop",CompanyVpnService.active);new ProfileStore(context).clear();
+    }
     @Test public void wrongPasswordStopsWithoutReconnecting()throws Exception {
+        context.startActivity(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).wait(Until.hasObject(By.text("Connect")),10000);
         Profile p=new ProfileStore(context).load();p.servers.get(0).password="deliberately-wrong-fixture-password";new ProfileStore(context).save(p);
         context.startForegroundService(new Intent(context,CompanyVpnService.class));
         long until=System.currentTimeMillis()+30000;

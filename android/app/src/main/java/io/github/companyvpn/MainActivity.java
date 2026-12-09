@@ -30,13 +30,13 @@ public final class MainActivity extends Activity {
         super.onCreate(state);getWindow().setStatusBarColor(INK);getWindow().setNavigationBarColor(PAPER);
         try{profile=new ProfileStore(this).load();}catch(Exception e){dialog("The saved profile could not be decrypted. Re-enter your route or clear the saved profile.");}
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(PAPER);
-        content=new LinearLayout(this);content.setOrientation(1);content.setPadding(dp(22),dp(26),dp(22),dp(32));scroll.addView(content);setContentView(scroll);
+        content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(22),dp(26),dp(22),dp(32));scroll.addView(content);setContentView(scroll);
         TextView brand=text("COMPANY CONNECT",13,PURPLE);brand.setLetterSpacing(.15f);content.addView(brand);
         TextView heading=text("Your workspace.\nOne secure route.",31,INK);heading.setTypeface(null,Typeface.BOLD);space(16);content.addView(heading);
         space(12);content.addView(text("Connect every app on your phone through your SSH servers. TCP and DNS are tunneled; other UDP traffic is blocked.",15,0xff6d6578));
         space(22);status=text(CompanyVpnService.status,16,INK);content.addView(status);
         toggle=button("Connect",v->{if(CompanyVpnService.active)startService(new Intent(this,CompanyVpnService.class).setAction(CompanyVpnService.STOP));else connect();});content.addView(toggle);
-        space(24);content.addView(text("CONNECTION ROUTE",13,PURPLE));cards=new LinearLayout(this);cards.setOrientation(1);content.addView(cards);
+        space(24);content.addView(text("CONNECTION ROUTE",13,PURPLE));cards=new LinearLayout(this);cards.setOrientation(LinearLayout.VERTICAL);content.addView(cards);
         for(Profile.Server s:profile.servers)addCard(s);
         content.addView(button("+ Add server",v->{if(!CompanyVpnService.active)addCard(new Profile.Server());}));
         space(22);content.addView(text("OPTIONAL WORKSPACE SITES",13,PURPLE));
@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
     private void dialog(String message){new AlertDialog.Builder(this).setTitle("Company Connect").setMessage(message).setPositiveButton("OK",null).show();}
     private final class ServerCard extends LinearLayout {
         final TextView title;final EditText name,host,port,user,password;
-        ServerCard(Profile.Server s){super(MainActivity.this);setOrientation(1);setPadding(dp(16),dp(12),dp(16),dp(12));
+        ServerCard(Profile.Server s){super(MainActivity.this);setOrientation(LinearLayout.VERTICAL);setPadding(dp(16),dp(12),dp(16),dp(12));
             GradientDrawable bg=new GradientDrawable();bg.setColor(Color.WHITE);bg.setCornerRadius(dp(18));setBackground(bg);
             LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(-1,-2);layout.topMargin=dp(12);setLayoutParams(layout);
             title=text("Server",18,INK);title.setTypeface(null,Typeface.BOLD);addView(title);
