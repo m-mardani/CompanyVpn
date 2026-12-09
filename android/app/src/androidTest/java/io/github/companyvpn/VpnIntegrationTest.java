@@ -2,6 +2,7 @@ package io.github.companyvpn;
 import android.content.*;
 import android.net.VpnService;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.*;
 import org.junit.*;
@@ -13,6 +14,7 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 public class VpnIntegrationTest {
     private Context context;
+    private ActivityScenario<MainActivity> scenario;
     private String fetch(String host)throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL("http://"+host+":27603/").openConnection(Proxy.NO_PROXY);c.setConnectTimeout(20000);c.setReadTimeout(20000);
         try(InputStream in=c.getInputStream()){byte[] b=new byte[100];int n=in.read(b);return new String(b,0,n,java.nio.charset.StandardCharsets.UTF_8);}finally{c.disconnect();}
@@ -23,9 +25,10 @@ public class VpnIntegrationTest {
         Profile p=new Profile();p.servers.clear();int[] ports={27601,27602,27604,27605};
         for(int i=0;i<4;i++){Profile.Server s=new Profile.Server();s.host=i==0?"10.0.2.2":"127.0.0.1";s.port=ports[i];s.user="user"+i;s.password="fixture-password-"+i;p.servers.add(s);}
         new ProfileStore(context).save(p);
+        scenario=ActivityScenario.launch(MainActivity.class);
         Intent permission=VpnService.prepare(context);
         if(permission!=null) {
-            context.startActivity(permission.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            scenario.onActivity(activity->activity.startActivityForResult(VpnService.prepare(activity),99));
             UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
             assertTrue("VPN consent dialog was not shown",device.wait(Until.hasObject(By.res("android:id/button1")),10000));
             device.findObject(By.res("android:id/button1")).click();
@@ -43,9 +46,9 @@ public class VpnIntegrationTest {
         context.startService(new Intent(context,CompanyVpnService.class).setAction(CompanyVpnService.STOP));
         long until=System.currentTimeMillis()+15000;while(CompanyVpnService.active&&System.currentTimeMillis()<until)Thread.sleep(100);
         assertFalse("VPN service failed to stop",CompanyVpnService.active);new ProfileStore(context).clear();
+        if(scenario!=null)scenario.close();
     }
     @Test public void wrongPasswordStopsWithoutReconnecting()throws Exception {
-        context.startActivity(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).wait(Until.hasObject(By.text("Connect")),10000);
         Profile p=new ProfileStore(context).load();p.servers.get(0).password="deliberately-wrong-fixture-password";new ProfileStore(context).save(p);
         context.startForegroundService(new Intent(context,CompanyVpnService.class));
@@ -54,7 +57,6 @@ public class VpnIntegrationTest {
         assertFalse(CompanyVpnService.active);assertTrue(CompanyVpnService.status,CompanyVpnService.status.contains("failed"));
     }
     @Test public void wholeDeviceTcpDnsFourHopsAndDisconnect()throws Exception {
-        context.startActivity(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         assertTrue(device.wait(Until.hasObject(By.text("Connect")),10000));device.findObject(By.text("Connect")).click();
         if(device.wait(Until.hasObject(By.res("android:id/button1")),5000))device.findObject(By.res("android:id/button1")).click();
