@@ -18,6 +18,11 @@ public class SocksProtocolTest {
         gate.write("SSH-banner".getBytes(StandardCharsets.US_ASCII));assertEquals(0,wire.size());wire.write("SOCKS-OK".getBytes(StandardCharsets.US_ASCII));gate.open();gate.write('!');
         assertEquals("SOCKS-OKSSH-banner!",wire.toString("UTF-8"));
     }
+    @Test public void eofBeforeSocksReplyPreservesTheBufferedBanner()throws Exception {
+        ByteArrayOutputStream wire=new ByteArrayOutputStream();SocksServer.GateOutput gate=new SocksServer.GateOutput(wire);
+        gate.write("banner".getBytes(StandardCharsets.US_ASCII));gate.close();assertEquals(0,wire.size());
+        wire.write("OK".getBytes(StandardCharsets.US_ASCII));gate.open();assertEquals("OKbanner",wire.toString("UTF-8"));
+    }
     @Test(expected=IOException.class) public void invalidAddressRejected()throws Exception {
         SocksServer.readAddress(new DataInputStream(new ByteArrayInputStream(new byte[0])),9);
     }

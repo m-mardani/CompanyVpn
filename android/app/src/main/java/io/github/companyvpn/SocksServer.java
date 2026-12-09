@@ -36,20 +36,33 @@ public final class SocksServer implements AutoCloseable {
             channel=(ChannelDirectTCPIP)session.openChannel("direct-tcpip");channels.add(channel);channel.setHost(host);channel.setPort(port);
             channel.setOrgIPAddress("127.0.0.1");channel.setOrgPort(socket.getPort());
             // Delay remote data until after the SOCKS success reply, including servers that send a banner immediately.
-            GateOutput gate=new GateOutput(out);channel.setInputStream(in,true);channel.setOutputStream(gate,true);
-            channel.connect(20000);reply(out,0);connected=true;gate.open();socket.setSoTimeout(0);
-            while(!closed&&!socket.isClosed()&&channel.isConnected()&&!channel.isClosed())Thread.sleep(100);
+            GateOutput gate=new GateOutput(socket);channel.setOutputStream(gate,false);
+            // No input stream is registered on DirectTCPIP: connect() waits for channel-open.
+            // Pump input explicitly so client half-close does not discard the remote response.
+            channel.connect(20000);
+            reply(out,0);connected=true;gate.open();socket.setSoTimeout(0);
+            OutputStream remote=channel.getOutputStream();byte[] buffer=new byte[32768];int length;
+            while(!closed&&(length=in.read(buffer))!=-1) {remote.write(buffer,0,length);remote.flush();}
+            remote.close();
+            while(!closed&&channel.isConnected()&&!channel.isClosed()&&!channel.isEOF())Thread.sleep(20);
         }catch(Exception e){try{if(!connected)reply(socket.getOutputStream(),1);}catch(IOException ignored){}}
         finally {if(channel!=null){channel.disconnect();channels.remove(channel);}clients.remove(socket);try{socket.close();}catch(IOException ignored){}}
     }
     static final class GateOutput extends OutputStream {
-        private final OutputStream target;private final ByteArrayOutputStream pending=new ByteArrayOutputStream();private boolean open;
-        GateOutput(OutputStream out){target=out;}
+        private final OutputStream target;private final Socket socket;
+        private final ByteArrayOutputStream pending=new ByteArrayOutputStream();private boolean open,finished;
+        GateOutput(OutputStream out){target=out;socket=null;}
+        GateOutput(Socket client)throws IOException{target=client.getOutputStream();socket=client;}
         public synchronized void write(int b)throws IOException{write(new byte[]{(byte)b},0,1);}
         public synchronized void write(byte[] b,int off,int len)throws IOException {
+            if(finished)throw new IOException("Remote stream is closed.");
             if(open){target.write(b,off,len);target.flush();}else {if(pending.size()+len>65536)throw new IOException("Early response too large");pending.write(b,off,len);}
         }
-        synchronized void open()throws IOException {open=true;pending.writeTo(target);pending.reset();target.flush();}
+        synchronized void open()throws IOException {
+            open=true;pending.writeTo(target);pending.reset();target.flush();if(finished)finishOutput();
+        }
+        public synchronized void close()throws IOException {finished=true;if(open)finishOutput();}
+        private void finishOutput()throws IOException {target.flush();if(socket!=null&&!socket.isClosed()&&!socket.isOutputShutdown())socket.shutdownOutput();}
     }
     public void close(){closed=true;try{listener.close();}catch(IOException ignored){}for(Channel c:channels)c.disconnect();for(Socket s:clients)try{s.close();}catch(IOException ignored){}pool.shutdownNow();}
 }
