@@ -33,3 +33,5 @@ android/app/libs/
 android/app/src/main/jniLibs/
 *.jks
 *.keystore
+android/app/src/main/assets/THIRD_PARTY_NOTICES.txt
+android/app/build/

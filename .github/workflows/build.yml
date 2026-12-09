@@ -69,3 +69,86 @@ jobs:
             release-artifacts/*
             build/smoke-report.json
           if-no-files-found: error
+  android:
+    if: github.event_name == 'push' || inputs.android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Fetch source archive (supports SHA-256 repositories)
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+        run: |
+          import io, os, pathlib, urllib.request, zipfile
+          request = urllib.request.Request('https://api.github.com/repos/'+os.environ['GH_REPO']+'/zipball/'+os.environ['GH_SHA'], headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'})
+          with urllib.request.urlopen(request) as response:
+              archive = zipfile.ZipFile(io.BytesIO(response.read()))
+          for entry in archive.infolist():
+              relative = pathlib.PurePosixPath(entry.filename).parts[1:]
+              if not relative: continue
+              target = pathlib.Path(*relative)
+              if '..' in relative: raise ValueError('Unsafe archive path')
+              if entry.is_dir(): target.mkdir(parents=True, exist_ok=True)
+              else:
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(archive.read(entry))
+                  target.chmod((entry.external_attr >> 16) & 0o777 or 0o644)
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android native tools
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - name: Compile pinned native packet engine
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: python tools/build_android_native.py
+      - name: Build universal APK and test APK
+        working-directory: android
+        run: gradle --no-daemon :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintRelease
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare disposable SSH servers
+        run: |
+          python -m pip install 'asyncssh>=2.24.2,<3'
+          python tests/android_fixture.py > /tmp/ssh-fixture.log 2>&1 &
+      - name: Test full-device VPN in Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            adb shell settings put global private_dns_mode off
+            cd android && gradle --no-daemon :app:connectedDebugAndroidTest
+      - name: Collect APK and test evidence
+        if: always()
+        run: |
+          mkdir -p release-artifacts
+          cp android/app/build/outputs/apk/release/*unsigned.apk release-artifacts/CompanyConnect-0.2.0-android-unsigned.apk 2>/dev/null || true
+          cp /tmp/android-vpn-forwards.json release-artifacts/ 2>/dev/null || true
+          cp /tmp/ssh-fixture.log release-artifacts/ 2>/dev/null || true
+          adb logcat -d > release-artifacts/emulator-logcat.txt 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-build
+          path: |
+            release-artifacts/*
+            android/app/build/reports/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: warn
