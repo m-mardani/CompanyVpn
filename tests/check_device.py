@@ -22,10 +22,16 @@ DESTINATIONS = ("192.0.2.123", "2001:db8::123", HOST)
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("This check is only for disposable GitHub-hosted VMs.")
+    bundled = len(sys.argv) == 2 and sys.argv[1] == "--bundled"
     fixture = Fixture(2)
     states = []
     original = TestServer.connection_requested
     launch = device_vpn.launch
+    install = device_vpn.DeviceVPN.start
+
+    async def test_adapter(vpn, peer, port):
+        # Exercise non-loopback route pinning without contacting any external server.
+        await install(vpn, "192.0.2.77" if bundled else peer, port)
 
     def request(self, host, port, *args):
         if self.index == 1 and host in DESTINATIONS and port == 27603:
@@ -38,9 +44,21 @@ def main():
         fixture.connections.append(conn)
 
     def elevate(port, nonce):
-        if sys.platform == "win32":
+        if bundled:
+            binary = {"win32": "dist/CompanyConnect/CompanyConnect.exe",
+                      "darwin": "dist/CompanyConnect.app/Contents/MacOS/CompanyConnect",
+                      "linux": "dist/CompanyConnect/CompanyConnect"}[sys.platform]
+            command = [str(Path(binary).resolve()), "--vpn-helper", str(port), nonce]
+            if sys.platform == "win32":
+                import ctypes
+                if not ctypes.windll.shell32.IsUserAnAdmin():
+                    raise RuntimeError("Disposable Windows VM needs administrator privileges")
+                return subprocess.Popen(command)
+        elif sys.platform == "win32":
             return launch(port, nonce)
-        return subprocess.Popen(["sudo","-n",sys.executable,"-I",str(Path(vpn_helper.__file__)),str(port),nonce])
+        else:
+            command = [sys.executable, "-I", str(Path(vpn_helper.__file__)), str(port), nonce]
+        return subprocess.Popen(["sudo", "-n", *command])
 
     def check(host):
         with socket.create_connection((host, 27603), timeout=5) as conn:
@@ -51,8 +69,9 @@ def main():
             assert b"NESTED_SSH_OK" in data, "Device request did not reach the fixture"
 
     with tempfile.TemporaryDirectory() as folder, patch.object(device_vpn, "launch", elevate), \
+            patch.object(device_vpn.DeviceVPN,"start",test_adapter), \
             patch.object(TestServer,"connection_made",record), patch.object(TestServer,"connection_requested",request):
-        params = dataclasses.replace(fixture.settings(), device_vpn=True, relay_udp=False, reconnect=False)
+        params = dataclasses.replace(fixture.settings(), device_vpn=True, relay_udp=False, reconnect=bundled)
         def state(*pair):
             states.append(pair)
             print(pair, flush=True)
@@ -68,6 +87,16 @@ def main():
             for host in DESTINATIONS:
                 check(host)
                 print("Tunneled", host, flush=True)
+            if bundled:
+                original_vpn = controller.vpn
+                controller.loop.call_soon_threadsafe(controller.connections[0].abort)
+                deadline = time.monotonic() + 20
+                while sum(item[0]=="connected" for item in states) < 2 and time.monotonic() < deadline:
+                    time.sleep(.1)
+                assert sum(item[0]=="connected" for item in states) == 2, states
+                assert controller.vpn is original_vpn and not original_vpn.monitor.done()
+                check(DESTINATIONS[0])
+                print("Bundled helper retained the adapter across SSH interruption.", flush=True)
             assert set(fixture.forwards[-1]) >= {(host,27603) for host in DESTINATIONS}
         finally:
             controller.stop()

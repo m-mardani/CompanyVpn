@@ -89,6 +89,9 @@ jobs:
         run: python tests/check_device.py
       - name: Build installer and test bundled application
         run: python tools/build_desktop.py
+      - name: Verify bundled VPN helper and reconnect on disposable VM
+        timeout-minutes: 5
+        run: python tests/check_device.py --bundled
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
