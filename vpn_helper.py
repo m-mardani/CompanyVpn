@@ -318,7 +318,9 @@ def helper(port, nonce):
                             continue
                     else:
                         control.sendall(b"ERROR running\n")
-                except Exception:
+                except Exception as error:
+                    if not getattr(sys, "frozen", False) and sys.stderr:
+                        print(f"VPN setup failed during {vpn.stage}: {error}", file=sys.stderr)
                     control.sendall(f"ERROR {vpn.stage}\n".encode())
             control.sendall(b"CLEANUP_ERROR\n" if vpn.cleanup_failed else b"STOPPED\n")
     return 0

@@ -6,6 +6,7 @@ import android.content.pm.ServiceInfo;
 import android.net.*;
 import android.os.*;
 import java.io.*;
+import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 import hev.htproxy.TProxyService;
@@ -70,6 +71,35 @@ public final class CompanyVpnService extends VpnService {
         try(FileOutputStream out=new FileOutputStream(config)){out.write(yaml.getBytes(StandardCharsets.UTF_8));}
         if(!TProxyService.TProxyStartService(config.getAbsolutePath(),tun.getFd()))throw new IOException("Could not start the VPN packet engine.");
     }
+    // VpnService.establish() can return before Android has installed the
+    // default network and resolver. Probe the tunnel before reporting success.
+    private void waitForVpn() throws Exception {
+        ConnectivityManager manager=getSystemService(ConnectivityManager.class);
+        InetAddress dns=InetAddress.getByName("198.18.0.2");
+        byte[] query={42,17,1,0,0,1,0,0,0,0,0,0,5,112,114,111,98,101,4,116,101,115,116,0,0,1,0,1};
+        long deadline=SystemClock.elapsedRealtime()+15000;
+        while(!stopping.get()&&SystemClock.elapsedRealtime()<deadline) {
+            Network n=manager.getActiveNetwork();
+            NetworkCapabilities c=n==null?null:manager.getNetworkCapabilities(n);
+            LinkProperties properties=n==null?null:manager.getLinkProperties(n);
+            if(c!=null&&c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)&&
+                    properties!=null&&properties.getDnsServers().contains(dns)){
+                try(DatagramSocket socket=new DatagramSocket()){
+                    n.bindSocket(socket);
+                    socket.connect(dns,53);
+                    socket.setSoTimeout(800);
+                    socket.send(new DatagramPacket(query,query.length));
+                    byte[] buffer=new byte[512];
+                    DatagramPacket answer=new DatagramPacket(buffer,buffer.length);
+                    socket.receive(answer);
+                    int len=answer.getLength();
+                    if(len>=16&&buffer[0]==42&&buffer[1]==17&&buffer[len-4]==(byte)198&&buffer[len-3]==19)return;
+                } catch(IOException notReady) { /* Wait for the routing update. */ }
+            }
+            Thread.sleep(100);
+        }
+        throw new IOException("VPN interface or resolver not ready.");
+    }
     private void runVpn() {
         try {
             Profile profile=new ProfileStore(this).load();profile.validate();int failures=0;
@@ -79,7 +109,7 @@ public final class CompanyVpnService extends VpnService {
                     if(stopping.get())break;
                     current.connect(profile,this,network,this::notifyStatus);
                     if(stopping.get())break;
-                    establish(current,network);notifyStatus(current.udpActive()?"Connected · TCP, UDP and DNS":"Connected · TCP and DNS · other UDP blocked");failures=0;
+                    establish(current,network);waitForVpn();notifyStatus(current.udpActive()?"Connected · TCP, UDP and DNS":"Connected · TCP and DNS · other UDP blocked");failures=0;
                     while(!stopping.get()&&current.healthy()&&TProxyService.TProxyIsRunning())Thread.sleep(500);
                     if(!stopping.get())throw new IOException("Connection interrupted.");
                 }catch(Exception e) {

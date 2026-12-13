@@ -60,6 +60,32 @@ class PacketTests(unittest.IsolatedAsyncioTestCase):
                 writer.close()
                 await writer.wait_closed()
 
+    async def test_control_connection_remains_open_when_listener_closes(self):
+        import threading
+        errors = []
+        def fake_helper(port, nonce):
+            def worker():
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+                        sock.sendall(nonce.encode() + b"\n")
+                        with sock.makefile("rb") as reader:
+                            peer, ssh, proxy, _ = vpn_helper.settings(reader.readline(512))
+                            self.assertEqual((str(peer), ssh), ("192.0.2.1", 22))
+                            sock.sendall(b"READY\n")
+                            self.assertEqual(reader.readline(), b"STOP\n")
+                            sock.sendall(b"STOPPED\n")
+                except Exception as error:
+                    errors.append(str(error))
+            threading.Thread(target=worker,daemon=True).start()
+        with mock.patch.object(device_vpn,"ENGINE",Path(__file__)), mock.patch.object(device_vpn,"launch",fake_helper):
+            vpn = device_vpn.DeviceVPN(errors.append)
+            try:
+                await asyncio.wait_for(vpn.start("192.0.2.1",22),5)
+                self.assertFalse(vpn.monitor.done())
+            finally:
+                await vpn.close()
+            self.assertEqual(errors, [])
+
     async def test_udp_disabled_rejects_forwarding(self):
         self.bridge.connection = object()
         r, w = await connect(self.bridge, b"\x05\x05\x00\x01" + bytes(6))

@@ -74,7 +74,7 @@ class DeviceVPN:
         private_port = await self.bridge.listen()
         server = await asyncio.start_server(self.accept, "127.0.0.1", 0, limit=512)
         try:
-            async with server:
+            try:
                 port = server.sockets[0].getsockname()[1]
                 self.process = await asyncio.to_thread(launch, port, self.nonce)
                 for _ in range(600):
@@ -85,6 +85,10 @@ class DeviceVPN:
                     await asyncio.sleep(.2)
                 else:
                     raise asyncio.TimeoutError
+            finally:
+                # asyncio.Server.wait_closed() also waits for established clients
+                # on Python 3.12+. Keep the authenticated control connection alive.
+                server.close()
             self.writer.write(json.dumps([peer, ssh_port, private_port, self.bridge.secret]).encode() + b"\n")
             response = await asyncio.wait_for(self.reader.readline(), 100)
             if response != b"READY\n":
