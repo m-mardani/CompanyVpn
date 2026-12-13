@@ -16,6 +16,7 @@ public final class SshRoute implements AutoCloseable {
     private final Set<Socket> sockets=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private volatile boolean closed=false;
     private SocksServer socks;
+    private volatile DatagramRelay udp;
     public synchronized SocksServer socks() { return socks; }
     public void connect(Profile profile,VpnService vpn,Network network,Consumer<String> status) throws Exception {
         Security.removeProvider("BC");Security.addProvider(new org.bouncycastle.jce.provider.BouncyCastleProvider());
@@ -56,7 +57,18 @@ public final class SshRoute implements AutoCloseable {
             session.connect(20000);if(closed){session.disconnect();throw new IOException("Connection cancelled.");}previous=session;
         }
         if(closed)throw new IOException("Connection cancelled.");
-        synchronized(this) { socks=new SocksServer(previous);socks.start(); }
+        if(profile.relayUdp) {
+            status.accept("Checking session UDP support…");
+            try(InputStream asset=vpn.getAssets().open("udp_relay.py")) {
+                udp=new DatagramRelay(previous,DatagramRelay.command(asset));
+            } catch(IOException | JSchException unavailable) {
+                status.accept("UDP unavailable · continuing with TCP and DNS");
+            }
+        }
+        synchronized(this) {
+            if(closed){if(udp!=null)udp.close();throw new IOException("Connection cancelled.");}
+            socks=new SocksServer(previous,udp);socks.start();
+        }
     }
     private static final class PasswordPrompt implements UserInfo, UIKeyboardInteractive {
         final String password;PasswordPrompt(String p){password=p;}
@@ -71,9 +83,11 @@ public final class SshRoute implements AutoCloseable {
             }return answers;
         }
     }
-    public boolean healthy(){return !closed&&!sessions.isEmpty()&&sessions.stream().allMatch(Session::isConnected);}
+    public boolean udpActive(){return udp!=null&&udp.healthy();}
+    public boolean healthy(){return (udp==null||udp.healthy())&&!closed&&!sessions.isEmpty()&&sessions.stream().allMatch(Session::isConnected);}
     public void close() {
         closed=true;
+        if(udp!=null)udp.close();
         synchronized(this){if(socks!=null){socks.close();socks=null;}}
         for(Socket s:sockets)try{s.close();}catch(IOException ignored){}sockets.clear();
         List<Session> copy=new ArrayList<>(sessions);Collections.reverse(copy);for(Session s:copy)s.disconnect();sessions.clear();

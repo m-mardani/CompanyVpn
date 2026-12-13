@@ -54,7 +54,7 @@ public final class CompanyVpnService extends VpnService {
         setUnderlyingNetworks(new Network[]{network});
         File config=new File(getNoBackupFilesDir(),"tunnel.yml");
         String yaml="tunnel:\n  name: company0\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fc00::1'\n  icmp: 'off'\n"+
-            "socks5:\n  address: 127.0.0.1\n  port: "+current.socks().port()+"\n  udp: 'udp'\n"+
+            "socks5:\n  address: 127.0.0.1\n  port: "+current.socks().port()+"\n  username: vpn\n  password: '"+current.socks().secret()+"'\n  udp: 'tcp'\n"+
             "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 198.19.0.0\n  netmask: 255.255.0.0\n  cache-size: 10000\n"+
             "misc:\n  log-level: warn\n  connect-timeout: 15000\n  read-write-timeout: 300000\n";
         try(FileOutputStream out=new FileOutputStream(config)){out.write(yaml.getBytes(StandardCharsets.UTF_8));}
@@ -69,7 +69,7 @@ public final class CompanyVpnService extends VpnService {
                     if(stopping.get())break;
                     current.connect(profile,this,network,this::notifyStatus);
                     if(stopping.get())break;
-                    establish(current,network);notifyStatus("Connected · device TCP and DNS");failures=0;
+                    establish(current,network);notifyStatus(current.udpActive()?"Connected · TCP, UDP and DNS":"Connected · TCP and DNS · other UDP blocked");failures=0;
                     while(!stopping.get()&&current.healthy()&&TProxyService.TProxyIsRunning())Thread.sleep(500);
                     if(!stopping.get())throw new IOException("Connection interrupted.");
                 }catch(Exception e) {
@@ -90,6 +90,7 @@ public final class CompanyVpnService extends VpnService {
             stopping.set(true);if(TProxyService.TProxyIsRunning())TProxyService.TProxyStopService();
             if(route!=null)route.close();route=null;
             if(tun!=null)try{tun.close();}catch(IOException ignored){}tun=null;
+            new File(getNoBackupFilesDir(),"tunnel.yml").delete();
             active=false;if(!status.contains("failed")&&!status.startsWith("Unable"))status="Disconnected";
             stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }

@@ -18,12 +18,13 @@ public final class MainActivity extends Activity {
     private LinearLayout content,cards;
     private TextView status;
     private Button toggle,save;
+    private CheckBox relayUdp;
     private EditText keycloak,swagger;
     private final List<ServerCard> rows=new ArrayList<>();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Profile profile=new Profile();
     private final Runnable refresh=new Runnable(){public void run(){
-        boolean active=CompanyVpnService.active;status.setText(CompanyVpnService.status);toggle.setText(active?"Disconnect":"Connect");save.setEnabled(!active);
+        boolean active=CompanyVpnService.active;status.setText(CompanyVpnService.status);toggle.setText(active?"Disconnect":"Connect");save.setEnabled(!active);relayUdp.setEnabled(!active);
         for(ServerCard r:rows)r.setEnabledDeep(!active);handler.postDelayed(this,500);
     }};
     public void onCreate(Bundle state) {
@@ -33,7 +34,11 @@ public final class MainActivity extends Activity {
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(22),dp(26),dp(22),dp(32));scroll.addView(content);setContentView(scroll);
         TextView brand=text("COMPANY CONNECT",13,PURPLE);brand.setLetterSpacing(.15f);content.addView(brand);
         TextView heading=text("Your workspace.\nOne secure route.",31,INK);heading.setTypeface(null,Typeface.BOLD);space(16);content.addView(heading);
-        space(12);content.addView(text("Connect every app on your phone through your SSH servers. TCP and DNS are tunneled; other UDP traffic is blocked.",15,0xff6d6578));
+        space(12);content.addView(text("Device VPN routes apps and DNS through the final SSH server. Unsupported traffic is blocked while connected.",15,0xff6d6578));
+        relayUdp=new CheckBox(this);
+        relayUdp.setText("Relay UDP through the final server");
+        relayUdp.setChecked(profile.relayUdp);content.addView(relayUdp);
+        content.addView(text("Runs a temporary Python 3 command over SSH. Nothing is installed. If unavailable, UDP is blocked.",13,0xff6d6578));
         space(22);status=text(CompanyVpnService.status,16,INK);content.addView(status);
         toggle=button("Connect",v->{if(CompanyVpnService.active)startService(new Intent(this,CompanyVpnService.class).setAction(CompanyVpnService.STOP));else connect();});content.addView(toggle);
         space(24);content.addView(text("CONNECTION ROUTE",13,PURPLE));cards=new LinearLayout(this);cards.setOrientation(LinearLayout.VERTICAL);content.addView(cards);
@@ -49,13 +54,13 @@ public final class MainActivity extends Activity {
         content.addView(button("Third-party notices",v->{try(java.io.InputStream in=getAssets().open("THIRD_PARTY_NOTICES.txt")){
             java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1)out.write(b,0,n);dialog(out.toString("UTF-8"));
         }catch(Exception e){dialog("Third-party source and licenses: github.com/m-mardani/CompanyVpn");}}));
-        space(14);content.addView(text("Credentials stay on this phone. No software or password files are installed on your SSH servers. Version 0.2.0",12,0xff6d6578));
+        space(14);content.addView(text("Credentials stay on this phone. No software or password files are installed on your SSH servers. Version 0.3.0",12,0xff6d6578));
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},3);
     }
     private void addCard(Profile.Server server){ServerCard row=new ServerCard(server);rows.add(row);cards.addView(row);renumber();}
     private void renumber(){for(int i=0;i<rows.size();i++)rows.get(i).title.setText("Server "+(i+1));}
-    private Profile collect(){Profile p=new Profile();p.servers.clear();for(ServerCard r:rows)p.servers.add(r.read());p.keycloak=keycloak.getText().toString().trim();p.swagger=swagger.getText().toString().trim();return p;}
+    private Profile collect(){Profile p=new Profile();p.relayUdp=relayUdp.isChecked();p.servers.clear();for(ServerCard r:rows)p.servers.add(r.read());p.keycloak=keycloak.getText().toString().trim();p.swagger=swagger.getText().toString().trim();return p;}
     private void connect(){try{Profile p=collect();p.validate();new ProfileStore(this).save(p);Intent permission=VpnService.prepare(this);
         if(permission!=null)startActivityForResult(permission,1);else startVpn();
     }catch(Exception e){dialog(e instanceof IllegalArgumentException?e.getMessage():"Could not save credentials securely.");}}

@@ -19,6 +19,18 @@ public class VpnIntegrationTest {
         HttpURLConnection c=(HttpURLConnection)new URL("http://"+host+":27603/").openConnection(Proxy.NO_PROXY);c.setConnectTimeout(20000);c.setReadTimeout(20000);
         try(InputStream in=c.getInputStream()){byte[] b=new byte[100];int n=in.read(b);return new String(b,0,n,java.nio.charset.StandardCharsets.UTF_8);}finally{c.disconnect();}
     }
+    private void udpEcho() throws Exception {
+        byte[] data = "device-probe".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.connect(InetAddress.getByName("192.0.2.123"),27606);
+            socket.setSoTimeout(10000);
+            socket.send(new DatagramPacket(data,data.length));
+            DatagramPacket response = new DatagramPacket(new byte[128],128);
+            socket.receive(response);
+            assertEquals("ANDROID_UDP_OK", new String(response.getData(),0,response.getLength(),
+                java.nio.charset.StandardCharsets.US_ASCII));
+        }
+    }
     @Before public void setup()throws Exception {
         context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         if(android.os.Build.VERSION.SDK_INT>=33)UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).executeShellCommand("pm grant io.github.companyvpn android.permission.POST_NOTIFICATIONS");
@@ -61,6 +73,15 @@ public class VpnIntegrationTest {
         do {Thread.sleep(200);}while((CompanyVpnService.active||!CompanyVpnService.status.contains("failed"))&&System.currentTimeMillis()<until);
         assertFalse(CompanyVpnService.active);assertTrue(CompanyVpnService.status,CompanyVpnService.status.contains("failed"));
     }
+    @Test public void forwardingOnlyBlocksUdp()throws Exception {
+        Profile p=new ProfileStore(context).load();p.relayUdp=false;new ProfileStore(context).save(p);
+        context.startForegroundService(new Intent(context,CompanyVpnService.class));
+        long until=System.currentTimeMillis()+60000;
+        while(!CompanyVpnService.status.startsWith("Connected")&&System.currentTimeMillis()<until)Thread.sleep(200);
+        assertTrue(CompanyVpnService.status,CompanyVpnService.status.contains("UDP blocked"));
+        assertEquals("ANDROID_VPN_OK",fetch("fixture.company.test"));
+        try { udpEcho();fail("UDP was forwarded with relay disabled"); } catch(IOException expected){}
+    }
     @Test public void wholeDeviceTcpDnsFourHopsAndDisconnect()throws Exception {
         UiDevice device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         assertTrue(device.wait(Until.hasObject(By.text("Connect")),10000));device.findObject(By.text("Connect")).click();
@@ -69,6 +90,8 @@ public class VpnIntegrationTest {
         while(!CompanyVpnService.status.startsWith("Connected")&&System.currentTimeMillis()<until)Thread.sleep(500);
         assertTrue(CompanyVpnService.status,CompanyVpnService.status.startsWith("Connected"));
         assertNull(VpnService.prepare(context));
+        assertTrue(CompanyVpnService.status,CompanyVpnService.status.contains("TCP, UDP"));
+        udpEcho();
         assertEquals("ANDROID_VPN_OK",fetch("192.0.2.123"));
         assertEquals("ANDROID_VPN_OK",fetch("fixture.company.test"));
         context.startService(new Intent(context,CompanyVpnService.class).setAction(CompanyVpnService.STOP));

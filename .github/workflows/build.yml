@@ -136,6 +136,7 @@ jobs:
       - name: Prepare disposable SSH servers
         run: |
           python -m pip install 'asyncssh>=2.24.2,<3'
+          sudo ip addr add 192.0.2.123/32 dev lo
           python tests/android_fixture.py > /tmp/ssh-fixture.log 2>&1 &
       - name: Test full-device VPN in Android emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -151,7 +152,7 @@ jobs:
         if: always()
         run: |
           mkdir -p release-artifacts
-          cp android/app/build/outputs/apk/release/*unsigned.apk release-artifacts/CompanyConnect-0.2.0-android-unsigned.apk 2>/dev/null || true
+          cp android/app/build/outputs/apk/release/*unsigned.apk release-artifacts/CompanyConnect-0.3.0-android-unsigned.apk 2>/dev/null || true
           cp /tmp/android-vpn-forwards.json release-artifacts/ 2>/dev/null || true
           cp /tmp/ssh-fixture.log release-artifacts/ 2>/dev/null || true
           if [ ! -s release-artifacts/emulator-logcat.txt ]; then timeout 15s adb logcat -d > release-artifacts/emulator-logcat.txt 2>/dev/null || true; fi

@@ -1,5 +1,5 @@
 """Disposable SSH chain for the Android emulator. Contains no real credentials."""
-import asyncio,asyncssh,json
+import asyncio,asyncssh,json,shlex,sys
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import threading
@@ -21,10 +21,36 @@ class SSH(asyncssh.SSHServer):
             return self.conn.forward_connection('127.0.0.1',27603)
         return False
     def session_requested(self):return False
-async def main(host="0.0.0.0"):
+class Echo(asyncio.DatagramProtocol):
+    def connection_made(self, transport): self.transport = transport
+    def datagram_received(self, data, addr):
+        if data == b"device-probe":
+            self.transport.sendto(b"ANDROID_UDP_OK", addr)
+
+
+async def relay_process(process):
+    # Only run the checked-in test target. Never execute a client-provided command.
+    path = Path(__file__).resolve().parents[1] / "android/app/src/main/assets/udp_relay.py"
+    command = "python3 -I -B -u -c " + shlex.quote(path.read_text(encoding="utf8"))
+    if process.command != command:
+        process.exit(1)
+        return
+    child = await asyncio.create_subprocess_exec(sys.executable, "-I", "-B", "-u", str(path),
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    try:
+        await process.redirect(stdin=child.stdin, stdout=child.stdout)
+        process.exit(await child.wait())
+    finally:
+        if child.returncode is None:
+            child.kill()
+            await child.wait()
+
+
+async def main(host="127.0.0.1"):
+    await asyncio.get_running_loop().create_datagram_endpoint(Echo, local_addr=("192.0.2.123",27606))
     http=ThreadingHTTPServer(('127.0.0.1',27603),HTTP);threading.Thread(target=http.serve_forever,daemon=True).start()
     for i,port in enumerate([27601,27602,27604,27605]):
         # Explicit ports keep the HTTP endpoint separate from SSH.
-        await asyncssh.create_server(lambda i=i:SSH(i),host,port,server_host_keys=[asyncssh.generate_private_key('ssh-ed25519')],kbdint_auth=False)
+        await asyncssh.create_server(lambda i=i:SSH(i),host,port,server_host_keys=[asyncssh.generate_private_key('ssh-ed25519')],kbdint_auth=False,encoding=None,process_factory=relay_process if i==3 else None)
     await asyncio.Event().wait()
 if __name__=='__main__':asyncio.run(main())

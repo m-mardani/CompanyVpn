@@ -13,6 +13,7 @@ public final class Profile {
         public String alias() { return "["+host.toLowerCase(Locale.ROOT)+"]:"+port; }
     }
     public final List<Server> servers=new ArrayList<>();
+    public boolean relayUdp=true;
     public String keycloak="", swagger="";
     public Profile() { servers.add(new Server()); }
     public void validate() {
@@ -25,7 +26,7 @@ public final class Profile {
     }
     public String encode() throws JSONException {
         JSONArray a=new JSONArray(); for(Server s:servers)a.put(s.json());
-        return new JSONObject().put("servers",a).put("keycloak",keycloak).put("swagger",swagger).toString();
+        return new JSONObject().put("servers",a).put("relayUdp",relayUdp).put("keycloak",keycloak).put("swagger",swagger).toString();
     }
     public static Profile decode(String text) throws JSONException {
         Profile p=new Profile();p.servers.clear();JSONObject root=new JSONObject(text);JSONArray a=root.getJSONArray("servers");
@@ -33,6 +34,7 @@ public final class Profile {
             s.name=v.optString("name");s.host=v.optString("host");s.port=v.optInt("port",22);s.user=v.optString("user");s.password=v.optString("password");p.servers.add(s);
         }
         if(p.servers.isEmpty())p.servers.add(new Server());
+        p.relayUdp=root.optBoolean("relayUdp",false);
         p.keycloak=root.optString("keycloak");p.swagger=root.optString("swagger");return p;
     }
 }

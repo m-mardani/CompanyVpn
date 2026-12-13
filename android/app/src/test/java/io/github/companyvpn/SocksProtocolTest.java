@@ -26,4 +26,15 @@ public class SocksProtocolTest {
     @Test(expected=IOException.class) public void invalidAddressRejected()throws Exception {
         SocksServer.readAddress(new DataInputStream(new ByteArrayInputStream(new byte[0])),9);
     }
+    @Test public void udpFramesKeepBoundaries()throws Exception {
+        byte[] frame={0,2,10,1,(byte)192,0,2,123,1,2,3,4};
+        ByteArrayOutputStream wire=new ByteArrayOutputStream();wire.write(frame);wire.write(frame);
+        DataInputStream input=new DataInputStream(new ByteArrayInputStream(wire.toByteArray()));
+        assertArrayEquals(frame,DatagramRelay.readFrame(input));
+        assertArrayEquals(frame,DatagramRelay.readFrame(input));
+        assertEquals(0,input.available());
+    }
+    @Test(expected=IOException.class) public void malformedUdpHeadersRejected() throws Exception {
+        DatagramRelay.readFrame(new DataInputStream(new ByteArrayInputStream(new byte[]{0,0,1})));
+    }
 }

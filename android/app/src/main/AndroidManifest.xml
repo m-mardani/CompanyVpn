@@ -11,7 +11,7 @@
         <service android:name=".CompanyVpnService" android:permission="android.permission.BIND_VPN_SERVICE" android:exported="true" android:foregroundServiceType="specialUse">
             <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-controlled SSH VPN carrying device TCP traffic and DNS through an ordered company SSH route" />
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-controlled SSH VPN carrying device TCP, optional UDP and DNS through an ordered company SSH route" />
         </service>
     </application>
 </manifest>

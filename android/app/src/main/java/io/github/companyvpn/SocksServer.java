@@ -7,15 +7,18 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Loopback-only SOCKS5 CONNECT bridge. UDP is explicitly rejected. */
+/** Authenticated loopback SOCKS5 CONNECT and HEV UDP-in-TCP bridge. */
 public final class SocksServer implements AutoCloseable {
     private final Session session;
+    private final DatagramRelay udp;
+    private final String secret=UUID.randomUUID().toString();
+    public String secret(){return secret;}
     private final ServerSocket listener;
     private final Set<Socket> clients=ConcurrentHashMap.newKeySet();
     private final Set<Channel> channels=ConcurrentHashMap.newKeySet();
     private final ExecutorService pool=new ThreadPoolExecutor(0,96,60,TimeUnit.SECONDS,new SynchronousQueue<>());
     private volatile boolean closed;
-    public SocksServer(Session s)throws IOException {session=s;listener=new ServerSocket(0,128,InetAddress.getByName("127.0.0.1"));}
+    public SocksServer(Session s,DatagramRelay relay)throws IOException {session=s;udp=relay;listener=new ServerSocket(0,128,InetAddress.getByName("127.0.0.1"));}
     public int port(){return listener.getLocalPort();}
     public void start(){pool.execute(()->{while(!closed)try {Socket c=listener.accept();clients.add(c);try{pool.execute(()->serve(c));}catch(RejectedExecutionException full){clients.remove(c);c.close();}}catch(IOException e){if(!closed)close();}});}
     private static void reply(OutputStream out,int code)throws IOException {out.write(new byte[]{5,(byte)code,0,1,0,0,0,0,0,0});out.flush();}
@@ -27,11 +30,19 @@ public final class SocksServer implements AutoCloseable {
         ChannelDirectTCPIP channel=null;boolean connected=false;
         try {
             socket.setSoTimeout(20000);socket.setTcpNoDelay(true);DataInputStream in=new DataInputStream(socket.getInputStream());OutputStream out=socket.getOutputStream();
-            if(in.readUnsignedByte()!=5)return;int n=in.readUnsignedByte();boolean noAuth=false;
-            for(int i=0;i<n;i++)if(in.readUnsignedByte()==0)noAuth=true;
-            out.write(new byte[]{5,(byte)(noAuth?0:255)});out.flush();if(!noAuth)return;
+            if(in.readUnsignedByte()!=5)return;int n=in.readUnsignedByte();boolean auth=false;
+            for(int i=0;i<n;i++)if(in.readUnsignedByte()==2)auth=true;
+            out.write(new byte[]{5,(byte)(auth?2:255)});out.flush();if(!auth||in.readUnsignedByte()!=1)return;
+            byte[] user=new byte[in.readUnsignedByte()];in.readFully(user);
+            byte[] token=new byte[in.readUnsignedByte()];in.readFully(token);
+            if(!Arrays.equals(user,"vpn".getBytes(StandardCharsets.US_ASCII))||
+               !java.security.MessageDigest.isEqual(token,secret.getBytes(StandardCharsets.US_ASCII)))return;
+            out.write(new byte[]{1,0});out.flush();
             if(in.readUnsignedByte()!=5)return;int command=in.readUnsignedByte();in.readUnsignedByte();int type=in.readUnsignedByte();
             String host=readAddress(in,type);int port=in.readUnsignedShort();
+            if(command==5&&udp!=null){
+                reply(out,0);connected=true;socket.setSoTimeout(0);udp.associate(socket,in);return;
+            }
             if(command!=1){reply(out,7);return;}
             channel=(ChannelDirectTCPIP)session.openChannel("direct-tcpip");channels.add(channel);channel.setHost(host);channel.setPort(port);
             channel.setOrgIPAddress("127.0.0.1");channel.setOrgPort(socket.getPort());
