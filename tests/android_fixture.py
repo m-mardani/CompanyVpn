@@ -37,13 +37,23 @@ async def relay_process(process):
         return
     child = await asyncio.create_subprocess_exec(sys.executable, "-I", "-B", "-u", str(path),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    async def copy(reader, writer):
+        while data := await reader.read(32768):
+            writer.write(data)
+            await writer.drain()
+    tasks = [asyncio.create_task(copy(process.stdin, child.stdin)),
+             asyncio.create_task(copy(child.stdout, process.stdout))]
     try:
-        await process.redirect(stdin=child.stdin, stdout=child.stdout)
-        process.exit(await child.wait())
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        child.stdin.close()
         if child.returncode is None:
             child.kill()
-            await child.wait()
+        await child.wait()
+        process.exit(0)
 
 
 async def main(host="127.0.0.1"):

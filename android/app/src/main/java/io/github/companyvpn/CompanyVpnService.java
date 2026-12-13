@@ -34,12 +34,22 @@ public final class CompanyVpnService extends VpnService {
             .setContentText(text).setOngoing(true).setContentIntent(open).addAction(new Notification.Action.Builder(null,"Disconnect",stop).build()).build();
         if(Build.VERSION.SDK_INT>=34)startForeground(1,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(1,n);
     }
-    private Network underlying() throws IOException {
+    private Network underlying(int failures) throws IOException {
         ConnectivityManager manager=getSystemService(ConnectivityManager.class);
-        for(Network n:manager.getAllNetworks()) {NetworkCapabilities c=manager.getNetworkCapabilities(n);
-            if(c!=null&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&!c.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return n;
+        Network activeNetwork=manager.getActiveNetwork();
+        java.util.List<Network> candidates=new java.util.ArrayList<>();
+        for(Network n:manager.getAllNetworks()) {
+            NetworkCapabilities c=manager.getNetworkCapabilities(n);
+            if(c==null || !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    || c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    || !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))continue;
+            if(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))candidates.add(0,n);
+            else candidates.add(n);
         }
-        throw new IOException("No Wi-Fi or mobile network is available.");
+        if(candidates.isEmpty())throw new IOException("No Wi-Fi or mobile network is available.");
+        if(candidates.remove(activeNetwork))candidates.add(0,activeNetwork);
+        // A mobile interface may still be advertised after it has lost its route.
+        return candidates.get(failures % candidates.size());
     }
     private void establish(SshRoute current,Network network)throws Exception {
         if(stopping.get())return;
@@ -65,7 +75,7 @@ public final class CompanyVpnService extends VpnService {
             Profile profile=new ProfileStore(this).load();profile.validate();int failures=0;
             while(!stopping.get()) {
                 try {
-                    Network network=underlying();SshRoute current=new SshRoute();route=current;
+                    Network network=underlying(failures);SshRoute current=new SshRoute();route=current;
                     if(stopping.get())break;
                     current.connect(profile,this,network,this::notifyStatus);
                     if(stopping.get())break;
