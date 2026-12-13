@@ -101,7 +101,7 @@ class Fixture:
     def settings(self):
         url = f'http://127.0.0.1:{self.http.server_port}/'
         return core.Settings(servers=self.endpoints(), socks_port=core.free_port(), keycloak_url=url, swagger_url=url,
-                             reconnect=True, auto_browser=False, remember_passwords=False)
+                             reconnect=True, auto_browser=False, remember_passwords=False, device_vpn=False)
 
     def close(self):
         async def shutdown():

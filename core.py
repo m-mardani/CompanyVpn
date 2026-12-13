@@ -72,8 +72,12 @@ class Settings:
     reconnect: bool = True
     auto_browser: bool = False
     remember_passwords: bool = True
+    device_vpn: bool = True
+    relay_udp: bool = True
 
     def validate(self):
+        if type(self.device_vpn) is not bool or type(self.relay_udp) is not bool:
+            raise ValueError("Invalid device routing mode.")
         if not self.servers:
             raise ValueError("Add at least one server to your route.")
         for index, server in enumerate(self.servers):
@@ -107,6 +111,8 @@ def load_settings(path=None):
         return Settings()
     data = json.loads(path.read_text())
     data.pop("version", None)
+    # Existing accounts have never opted into running a remote command.
+    data.setdefault("relay_udp", False)
     if "servers" in data:
         servers = tuple(Endpoint(**server) for server in data.pop("servers"))
     else:
@@ -139,7 +145,7 @@ def save_settings(settings, path=None):
     fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=path.parent)
     try:
         with os.fdopen(fd, "w") as stream:
-            json.dump({"version": 2, **dataclasses.asdict(settings)}, stream, ensure_ascii=False, indent=2)
+            json.dump({"version": 3, **dataclasses.asdict(settings)}, stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -624,7 +630,8 @@ def find_browser():
 
 
 def TunnelController(*args, **kwargs):
-    if (sys.platform == "linux" and not getattr(sys, "frozen", False)
+    settings = args[0] if args else kwargs["settings"]
+    if (not settings.device_vpn and sys.platform == "linux" and not getattr(sys, "frozen", False)
             and os.environ.get("COMPANY_CONNECT_BACKEND") != "native"):
         return OpenSSHTunnelController(*args, **kwargs)
     from native_transport import NativeTunnelController

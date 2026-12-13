@@ -27,6 +27,7 @@ class NativeTunnelController(threading.Thread):
         self.connections = []
         self.listener = None
         self.processes = []
+        self.vpn = self.udp = self.peer = None
         self.hostkey_lock = threading.Lock()
 
     def log(self, text):
@@ -85,6 +86,11 @@ class NativeTunnelController(threading.Thread):
             return True
 
     async def close_route(self):
+        if self.vpn:
+            await self.vpn.bridge.detach()
+        if self.udp:
+            await self.udp.close()
+            self.udp = None
         if self.listener:
             self.listener.close()
             await self.listener.wait_closed()
@@ -114,7 +120,8 @@ class NativeTunnelController(threading.Thread):
                 def validate_host_public_key(self, host, addr, port, key, expected_alias=alias):
                     return owner.validate_key(expected_alias, key)
             try:
-                connection = await asyncssh.connect(endpoint.host, port=endpoint.port,
+                host = self.peer if index == 0 and self.peer else endpoint.host
+                connection = await asyncssh.connect(host, port=endpoint.port,
                     username=endpoint.user, password=self.passwords[endpoint.credential_key()],
                     tunnel=parent, client_factory=Client, known_hosts=b'', host_key_alias=alias,
                     client_keys=[], agent_path=None, preferred_auth=['password', 'keyboard-interactive'],
@@ -130,11 +137,43 @@ class NativeTunnelController(threading.Thread):
             self.connections.append(connection)
             parent = connection
         self.listener = await parent.forward_socks('127.0.0.1', self.settings.socks_port)
-        self.on_state('connected', 'Connected to your workspace')
+        if self.settings.device_vpn:
+            from device_vpn import DeviceVPN
+            from vpn_bridge import DatagramRelay
+            if self.settings.relay_udp:
+                self.on_state('connecting', 'Checking session UDP support…')
+                self.udp = DatagramRelay()
+                try:
+                    await asyncio.wait_for(self.udp.start(parent), 15)
+                except (asyncssh.Error, OSError, EOFError, ValueError, asyncio.TimeoutError):
+                    await self.udp.close()
+                    self.udp = None
+                    self.log('The final server did not start the temporary Python 3 relay. Other UDP is blocked.')
+            if self.vpn is None:
+                self.on_state('connecting', 'Approve administrator access to start the device VPN…')
+                self.peer = self.connections[0].get_extra_info('peername')[0]
+                self.vpn = DeviceVPN(self.log)
+                await self.vpn.start(self.peer, self.settings.servers[0].port)
+            if self.vpn.monitor.done():
+                raise TunnelFailure('Device VPN stopped unexpectedly. Check your network before reconnecting.', False)
+            self.vpn.bridge.connection, self.vpn.bridge.udp = parent, self.udp
+            status = 'Device VPN · TCP, UDP and DNS' if self.udp else 'Device VPN · TCP and DNS · other UDP blocked'
+        else:
+            status = 'Proxy only · system routing unchanged'
+        self.on_state('connected', status)
         self.log(f'All {len(self.connections)} server connections are ready.')
         tasks = [asyncio.create_task(connection.wait_closed()) for connection in self.connections]
         try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            watched = list(tasks)
+            if self.vpn:
+                watched.append(self.vpn.monitor)
+            if self.udp:
+                watched.append(self.udp.pump)
+            done, _ = await asyncio.wait(watched, return_when=asyncio.FIRST_COMPLETED)
+            if self.vpn and self.vpn.monitor in done:
+                raise TunnelFailure('Device VPN stopped unexpectedly. Check your network before reconnecting.', False)
+            if self.udp and self.udp.pump in done:
+                raise TunnelFailure('The UDP relay closed. Rebuilding the route.')
             raise TunnelFailure('A server connection closed. Rebuilding the route.')
         finally:
             for task in tasks:
@@ -165,7 +204,15 @@ class NativeTunnelController(threading.Thread):
                 self.on_state('reconnecting', f'{error} Retrying in {delay} seconds…')
                 await self.close_route()
                 try:
-                    await asyncio.wait_for(self.async_stop.wait(), timeout=delay)
+                    if self.vpn:
+                        finished, _ = await asyncio.wait([self.vpn.monitor, stopping], timeout=delay,
+                                                          return_when=asyncio.FIRST_COMPLETED)
+                        if self.vpn.monitor in finished:
+                            raise TunnelFailure('Device routing stopped during reconnection.', False)
+                        if not finished:
+                            continue
+                    else:
+                        await asyncio.wait_for(self.async_stop.wait(), timeout=delay)
                     return
                 except asyncio.TimeoutError:
                     pass
@@ -188,6 +235,8 @@ class NativeTunnelController(threading.Thread):
         finally:
             if self.loop:
                 self.loop.run_until_complete(self.close_route())
+                if self.vpn:
+                    self.loop.run_until_complete(self.vpn.close())
                 self.loop.run_until_complete(self.loop.shutdown_asyncgens())
                 self.loop.close()
             self.passwords.clear()

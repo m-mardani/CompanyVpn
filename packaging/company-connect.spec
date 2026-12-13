@@ -3,12 +3,19 @@ import sys
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 root = Path(SPECPATH).parent
 hidden = collect_submodules('keyring.backends')
-datas = [(str(root/'icon.svg'), '.')]
+vpn = root/'build/vpn'
+engine = 'hev-socks5-tunnel.exe' if sys.platform == 'win32' else 'hev-socks5-tunnel'
+binaries = [(str(vpn/engine), '.')]
+if sys.platform == 'win32':
+    binaries.extend((str(vpn/name), '.') for name in ('wintun.dll', 'cc-filter.dll'))
+assets = 'android/app/src/main/assets'
+datas = [(str(root/'icon.svg'), '.'), (str(root/assets/'udp_relay.py'), assets),
+         (str(vpn/'VPN-NOTICES.txt'), '.')]
 for package in ('keyring','asyncssh','cryptography','PySide6','shiboken6'):
     datas += copy_metadata(package)
 if sys.platform == 'linux':
     hidden += ['secretstorage','jeepney']
-a = Analysis([str(root/'app.py')], pathex=[str(root)], binaries=[], datas=datas,
+a = Analysis([str(root/'app.py')], pathex=[str(root)], binaries=binaries, datas=datas,
              hiddenimports=hidden, excludes=['gi','pytest'], noarchive=False)
 pyz = PYZ(a.pure)
 exe = EXE(pyz,a.scripts,[],exclude_binaries=True,name='CompanyConnect',debug=False,
@@ -18,5 +25,5 @@ coll = COLLECT(exe,a.binaries,a.datas,strip=False,upx=False,name='CompanyConnect
 if sys.platform == 'darwin':
     app = BUNDLE(coll,name='CompanyConnect.app',icon=str(root/'build/app.icns'),
                  bundle_identifier='io.github.companyvpn.CompanyConnect',
-                 info_plist={'CFBundleShortVersionString':'0.2.0','CFBundleVersion':'0.2.0',
+                 info_plist={'CFBundleShortVersionString':'0.3.0','CFBundleVersion':'0.3.0',
                              'NSHighResolutionCapable':True,'LSMinimumSystemVersion':'13.0'})

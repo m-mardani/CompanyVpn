@@ -39,7 +39,7 @@ def main():
         (desktop/'company-connect.desktop').write_text('[Desktop Entry]\nType=Application\nName=Company Connect\nExec=company-connect\nIcon=company-connect\nTerminal=false\nCategories=Network;\n')
         icons=stage/'usr/share/icons/hicolor/scalable/apps';icons.mkdir(parents=True)
         shutil.copy2(ROOT/'icon.svg',icons/'company-connect.svg')
-        (stage/'DEBIAN/control').write_text(f'Package: company-connect\nVersion: {VERSION}\nArchitecture: {arch}\nMaintainer: CompanyVpn contributors\nDepends: libc6 (>= 2.35), libgl1, libegl1, libopengl0, libxkbcommon0, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-image0, libxcb-render-util0, libxcb-xinerama0\nSection: net\nPriority: optional\nHomepage: https://github.com/m-mardani/CompanyVpn\nDescription: Desktop SSH routes for company network access\n Includes the Python runtime and Qt desktop interface.\n')
+        (stage/'DEBIAN/control').write_text(f'Package: company-connect\nVersion: {VERSION}\nArchitecture: {arch}\nMaintainer: CompanyVpn contributors\nDepends: iproute2, nftables, policykit-1 | pkexec, systemd-resolved | systemd (<< 251), libc6 (>= 2.35), libgl1, libegl1, libopengl0, libxkbcommon0, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-image0, libxcb-render-util0, libxcb-xinerama0\nSection: net\nPriority: optional\nHomepage: https://github.com/m-mardani/CompanyVpn\nDescription: Desktop SSH routes for company network access\n Includes the Python runtime and Qt desktop interface.\n')
         package=output/f'CompanyConnect-{VERSION}-ubuntu-{arch}.deb'
         run('dpkg-deb','--root-owner-group','--build',stage,package)
         installed=build/'deb-extracted';shutil.rmtree(installed,ignore_errors=True)

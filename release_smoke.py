@@ -28,6 +28,12 @@ def run(application, window_class, style):
         assert not window.keycloak.text()
         assert window.toggle.isEnabled()
         window.close()
+    from vpn_helper import ENGINE
+    from vpn_bridge import relay_command
+    if getattr(sys, "frozen", False):
+        assert ENGINE.is_file() and "CCUDP1" in relay_command()
+        if sys.platform == "win32":
+            assert all((ENGINE.parent / item).is_file() for item in ("cc-filter.dll","wintun.dll"))
     transport_check()
     result = {'status': 'ok', 'platform': sys.platform, 'version': VERSION,
               'transport': 'asyncssh', 'blank_defaults': True, 'bundled_two_hop_http': True}
@@ -64,7 +70,7 @@ def transport_check():
                     servers.append(server);allowed.add(server.get_port())
                 with socket.socket() as reserve:reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1]
                 endpoints=tuple(Endpoint('127.0.0.1',s.get_port(),'bundle-fixture') for s in servers)
-                settings=Settings(servers=endpoints,socks_port=port);ready=asyncio.Event()
+                settings=Settings(servers=endpoints,socks_port=port,device_vpn=False);ready=asyncio.Event()
                 controller=NativeTunnelController(settings,{s.credential_key():'disposable-fixture-only' for s in endpoints},lambda state,*a:ready.set() if state=='connected' else None,lambda *a:None,data_dir=temporary)
                 controller.data_dir.mkdir(exist_ok=True)
                 task=asyncio.create_task(controller.session());wait=asyncio.create_task(ready.wait())

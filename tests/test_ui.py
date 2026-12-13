@@ -125,6 +125,22 @@ class UITests(unittest.TestCase):
         self.assertFalse(self.window.auto_browser.isChecked())
         self.assertEqual(FakeTunnel.created, [])
 
+    def test_device_routing_choices_are_locked_until_disconnected(self):
+        self.assertTrue(self.window.device_vpn.isChecked())
+        self.assertTrue(self.window.relay_udp.isChecked())
+        self.window.device_vpn.click()
+        self.assertFalse(self.window.collect().device_vpn)
+        self.assertFalse(self.window.relay_udp.isEnabled())
+        self.assertEqual(self.window.mode_badge.text(), "PROXY ONLY")
+        self.window.device_vpn.click()
+        self.window.relay_udp.click()
+        self.window.toggle.click()
+        wait(lambda: self.window.current_state == 'connected')
+        self.assertTrue(FakeTunnel.created[-1].settings.device_vpn)
+        self.assertFalse(FakeTunnel.created[-1].settings.relay_udp)
+        self.assertFalse(self.window.relay_udp.isEnabled())
+        self.assertFalse(self.window.device_vpn.isEnabled())
+
     def test_route_connects_without_site_urls_and_does_not_open_a_browser(self):
         self.window.keycloak.clear()
         self.window.swagger.clear()

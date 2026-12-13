@@ -8,6 +8,10 @@ import subprocess
 import sys
 import threading
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--vpn-helper"]:
+    from vpn_helper import helper
+    raise SystemExit(helper(*sys.argv[2:]))
+
 from PySide6 import QtCore, QtGui, QtWidgets as W
 from single_instance import SingleInstance, InstanceUnavailable, show_existing_window
 from core import APP_DIR, Endpoint, Settings, SecretVault, TunnelController, browser_command, load_settings, save_settings
@@ -227,7 +231,7 @@ class MainWindow(W.QMainWindow):
         self.attempt_number = 0
         self.auto_opened = False
         self.current_state = "disconnected"
-        self.status_message = "Build your route, then connect to your internal tools."
+        self.status_message = "Choose your route. Device VPN requires administrator approval."
         self.active_settings = None
         self.loading = True
         self.saving = False
@@ -297,8 +301,8 @@ class MainWindow(W.QMainWindow):
         heading.addWidget(label("Connect to your company", "pageTitle"))
         header.addLayout(heading)
         header.addStretch()
-        local_badge = label("LOCAL ONLY", "eyebrow")
-        header.addWidget(local_badge)
+        self.mode_badge = label("", "eyebrow")
+        header.addWidget(self.mode_badge)
         main.addLayout(header)
         hero = W.QFrame()
         hero.setObjectName("hero")
@@ -356,6 +360,17 @@ class MainWindow(W.QMainWindow):
         self.add_button.clicked.connect(self.add_server)
         heading.addWidget(self.add_button)
         box.addLayout(heading)
+        modes = W.QHBoxLayout()
+        self.device_vpn = W.QCheckBox("Device VPN")
+        self.device_vpn.setChecked(settings.device_vpn)
+        self.relay_udp = W.QCheckBox("Relay UDP")
+        self.relay_udp.setChecked(settings.relay_udp)
+        self.mode_description = label("", "muted", True)
+        for option in (self.device_vpn, self.relay_udp):
+            modes.addWidget(option)
+            option.toggled.connect(self.preferences_changed)
+        modes.addWidget(self.mode_description, 1)
+        box.addLayout(modes)
         self.route_scroll = W.QScrollArea()
         self.route_scroll.setWidgetResizable(True)
         self.route_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -499,8 +514,16 @@ class MainWindow(W.QMainWindow):
             names.append(f"{index + 1:02d} {card.endpoint().display_name(index)}")
         if count > 4:
             names = [*names[:2], f"+{count - 3} more", names[-1]]
-        self.route_preview.setText("This computer   →   " + "   →   ".join(names) + "   →   Company sites")
-        self.sidebar_summary.setText(f"{count} server{'s' if count != 1 else ''} in your route\nLocal proxy · {self.port.value()}")
+        vpn = self.device_vpn.isChecked()
+        self.mode_badge.setText("DEVICE VPN" if vpn else "PROXY ONLY")
+        self.relay_udp.setEnabled(vpn and self.device_vpn.isEnabled())
+        self.mode_description.setText(
+            "Only the company browser and configured proxy clients use SSH." if not vpn else
+            "UDP runs a temporary Python 3 command on the final server. No installation." if self.relay_udp.isChecked()
+            else "All apps use the VPN for TCP and DNS. Other UDP is blocked.")
+        self.route_preview.setText("This computer   →   " + "   →   ".join(names) + ("   →   Internet" if vpn else "   →   Company sites"))
+        mode = "Device VPN" if vpn else "Local proxy"
+        self.sidebar_summary.setText(f"{count} server{'s' if count != 1 else ''} in your route\n{mode} · {self.port.value()}")
 
     def mark_dirty(self, *_):
         self.saved_status.setText("Unsaved changes")
@@ -508,7 +531,8 @@ class MainWindow(W.QMainWindow):
     def collect(self):
         return Settings(tuple(card.endpoint() for card in self.server_cards), self.port.value(),
                         self.keycloak.text().strip(), self.swagger.text().strip(), self.reconnect.isChecked(),
-                        self.auto_browser.isChecked(), self.remember.isChecked())
+                        self.auto_browser.isChecked(), self.remember.isChecked(),
+                        self.device_vpn.isChecked(), self.relay_udp.isChecked())
 
     def passwords(self):
         return {card.endpoint().credential_key(): card.password.text() for card in self.server_cards if card.password.text()}
@@ -552,7 +576,8 @@ class MainWindow(W.QMainWindow):
         self.log("The keyring is unavailable. Enter passwords for this session only.")
 
     def set_editable(self, enabled):
-        for widget in (self.route_container, self.add_button, self.preferences_surface, self.port, self.keycloak, self.swagger, self.save_button):
+        self.relay_udp.setEnabled(enabled and self.device_vpn.isChecked())
+        for widget in (self.device_vpn, self.route_container, self.add_button, self.preferences_surface, self.port, self.keycloak, self.swagger, self.save_button):
             widget.setEnabled(enabled)
 
     def persist(self, settings, passwords, remember):
