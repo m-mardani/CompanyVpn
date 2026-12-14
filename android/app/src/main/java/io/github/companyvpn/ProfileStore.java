@@ -21,17 +21,25 @@ public final class ProfileStore {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());return g.generateKey();
     }
     public synchronized void save(Profile p) throws Exception {
+        ProfileBook book = loadBook();
+        book.update(p);
+        saveBook(book);
+    }
+    synchronized void saveBook(ProfileBook book) throws Exception {
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key());
-        byte[] iv=cipher.getIV(),body=cipher.doFinal(p.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] iv=cipher.getIV(),body=cipher.doFinal(book.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         FileOutputStream out=null;try {out=file.startWrite();out.write(iv.length);out.write(iv);out.write(body);file.finishWrite(out);}
         catch(Exception e){if(out!=null)file.failWrite(out);throw e;}
     }
     public synchronized Profile load() throws Exception {
-        if(!file.getBaseFile().exists())return new Profile();
+        return loadBook().current();
+    }
+    synchronized ProfileBook loadBook() throws Exception {
+        if(!file.getBaseFile().exists())return new ProfileBook();
         try(FileInputStream in=file.openRead()) {
             int n=in.read();if(n!=12)throw new IOException("Invalid encrypted profile.");
             byte[] iv=new byte[n];new DataInputStream(in).readFully(iv);Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,iv));
-            return Profile.decode(new String(c.doFinal(readRemaining(in)),java.nio.charset.StandardCharsets.UTF_8));
+            return ProfileBook.decode(new String(c.doFinal(readRemaining(in)),java.nio.charset.StandardCharsets.UTF_8));
         }
     }
     private static byte[] readRemaining(InputStream in)throws IOException {

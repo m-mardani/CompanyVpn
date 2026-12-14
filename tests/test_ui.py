@@ -21,8 +21,7 @@ def example_settings():
                          swagger_url='https://service.example.test/swagger-ui/', auto_browser=False)
 
 application = W.QApplication.instance() or W.QApplication([])
-application.setStyle('Fusion')
-application.setStyleSheet(desktop.STYLE)
+desktop.configure_theme(application)
 
 
 class FakeVault:
@@ -95,6 +94,83 @@ class UITests(unittest.TestCase):
         card.user.setText(f'user{number}')
         card.password.setText(f'dummy-password-{number}')
         return card
+
+    def test_form_text_is_readable_in_editable_and_locked_states(self):
+        def luminance(color):
+            def linear(v):
+                return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+            return sum(weight * linear(v) for weight, v in
+                       zip((.2126, .7152, .0722), color.getRgbF()[:3]))
+
+        def check_contrast(foreground, background):
+            self.assertEqual(foreground.alpha(), 255)
+            dark, light = sorted(map(luminance, (foreground, background)))
+            self.assertGreaterEqual((light + .05) / (dark + .05), 4.5)
+
+        card = self.window.server_cards[0]
+        fields = [card.name, card.host, card.user, card.password, card.port,
+                  self.window.keycloak, self.window.swagger, self.window.port]
+        if self.window.supports_wg:
+            fields.append(self.window.transport)
+        for editable in (True, False):
+            self.window.set_editable(editable)
+            application.processEvents()
+            for field in fields:
+                with self.subTest(field=field.accessibleName(), editable=editable):
+                    palette = field.palette()
+                    check_contrast(palette.text().color(), palette.base().color())
+                    check_contrast(palette.highlightedText().color(), palette.highlight().color())
+                    if isinstance(field, W.QLineEdit):
+                        check_contrast(palette.placeholderText().color(), palette.base().color())
+
+    def test_small_window_shows_both_protocols_without_scrolling(self):
+        self.window.close()
+        with mock.patch.object(desktop.wireguard, 'ubuntu', return_value=True):
+            self.window = desktop.MainWindow()
+        self.window.resize(self.window.minimumSize())
+        self.window.show()
+        wait(lambda: not self.window.loading)
+        combo = self.window.transport
+        for index, protocol in enumerate(('SSH', 'WireGuard')):
+            combo.setCurrentIndex(index)
+            combo.setFocus()
+            application.processEvents()
+            self.assertEqual(combo.currentText(), protocol)
+            option = W.QStyleOptionComboBox()
+            combo.initStyleOption(option)
+            text_rect = combo.style().subControlRect(
+                W.QStyle.CC_ComboBox, option, W.QStyle.SC_ComboBoxEditField, combo)
+            self.assertGreaterEqual(text_rect.width(), combo.fontMetrics().horizontalAdvance(protocol) + 8)
+            self.assertGreaterEqual(text_rect.height(), combo.fontMetrics().height())
+            combo.showPopup()
+            try:
+                application.processEvents()
+                view = combo.view()
+                for row in range(combo.count()):
+                    item = view.visualRect(combo.model().index(row, 0))
+                    self.assertTrue(view.viewport().rect().contains(item))
+            finally:
+                combo.hidePopup()
+        self.window.set_editable(False)
+        self.assertFalse(combo.isEnabled())
+
+    def test_small_window_keeps_settings_and_five_digit_port_readable(self):
+        self.window.resize(self.window.minimumSize())
+        port = self.window.server_cards[0].port
+        port.setValue(65535)
+        application.processEvents()
+        self.assertGreaterEqual(port.lineEdit().width(), port.fontMetrics().horizontalAdvance('65535') + 4)
+        self.window.navigation[1].click()
+        application.processEvents()
+        for field in (self.window.keycloak, self.window.swagger, self.window.keycloak_button,
+                      self.window.swagger_button, self.window.remember, self.window.reconnect,
+                      self.window.auto_browser, self.window.port):
+            self.assertGreaterEqual(field.height(), field.minimumSizeHint().height())
+        page = self.window.pages.currentWidget()
+        page.ensureWidgetVisible(self.window.port)
+        application.processEvents()
+        self.assertTrue(page.viewport().rect().contains(
+            self.window.port.mapTo(page.viewport(), self.window.port.rect().bottomRight())))
 
     def test_existing_credentials_load_masked_and_english_layout_is_left_to_right(self):
         card = self.window.server_cards[0]

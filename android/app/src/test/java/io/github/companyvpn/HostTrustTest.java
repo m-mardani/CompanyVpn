@@ -25,4 +25,34 @@ public class HostTrustTest {
     @Test public void aSeparateEndpointCanHaveItsOwnFirstUseKey() {
         store.check("[fixture.company.test]:22",rsa);assertEquals(HostKeyRepository.OK,store.check("[fixture.company.test]:2222",ecdsa));
     }
+    private String code(byte[] key) throws Exception {
+        return "192.168.1.2,45187,fixture.company.test,22,ssh-rsa,"+
+                java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(key));
+    }
+    @Test public void relayRejectsWrongKeyBeforeFirstUse() throws Exception {
+        WifiRelay relay=WifiRelay.parse(code(rsa),"fixture.company.test",22);
+        assertEquals("rsa-sha2-512,rsa-sha2-256",relay.algorithms);
+        TofuHostKeys pinned=new TofuHostKeys(store,relay);
+        String host="[fixture.company.test]:22";
+        assertEquals(HostKeyRepository.CHANGED,pinned.check(host,otherRsa));
+        assertEquals(0,store.getHostKey().length);
+        assertEquals(HostKeyRepository.OK,pinned.check(host,rsa));
+        assertEquals(HostKeyRepository.CHANGED,pinned.check(host,otherRsa));
+    }
+    @Test public void relayCannotReplacePreviouslyTrustedKey() throws Exception {
+        String host="[fixture.company.test]:22";
+        store.check(host,otherRsa);
+        TofuHostKeys pinned=new TofuHostKeys(store,WifiRelay.parse(code(rsa),"fixture.company.test",22));
+        assertEquals(HostKeyRepository.CHANGED,pinned.check(host,rsa));
+    }
+    @Test public void relayOnlyAcceptsPrivateAddressesAndMatchingFirstHop() throws Exception {
+        assertNull(WifiRelay.parse("","fixture.company.test",22));
+        String valid=code(rsa);
+        for(String invalid:new String[]{valid.replace("192.168.1.2","203.0.113.24"),
+                valid.replace("192.168.1.2","10.0.0.300"),valid.replace("192.168.1.2","example.com"),
+                valid.replace("45187","65536"),valid.replace("fixture","other"),
+                valid.replace(",22,",",23,"),valid.substring(0,valid.length()-5)})
+            assertThrows(IllegalArgumentException.class,()->WifiRelay.parse(invalid,"fixture.company.test",22));
+    }
 }

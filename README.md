@@ -13,6 +13,8 @@
 
 Choose an SSH route, click **Connect** and approve the VPN prompt. With **Device VPN** enabled, apps use the final server’s internet connection for supported traffic. Your SSH servers need no extra packages, VPN service, administrator changes or permanent configuration.
 
+**Optional WireGuard on Ubuntu** — [Native WireGuard setup, import and recovery](docs/WIREGUARD.md). Keep SSH, import a client profile without SSH, or choose **Install WireGuard on server** for a reviewed single-server setup. Connect never provisions servers. This milestone requires a separately installed local helper and disposable-VM verification.
+
 **Upgrading from 0.2.0?** Desktop profiles now default to Device VPN. On both desktop and Android, turn on **Relay UDP** once for an existing profile if your final server permits temporary Python commands. New profiles have it enabled. Check the connected status to see whether UDP is available.
 
 **Fresh installations start empty.** There are no preconfigured accounts, server addresses or internal websites. Screenshots use documentation-only IP addresses and reserved example domains.
@@ -21,6 +23,7 @@ Choose an SSH route, click **Connect** and approve the VPN prompt. With **Device
 
 ## Features
 
+- **[Saved connections](#saved-connections)** let you switch between named profiles with separate routes, passwords and preferences. Your existing route becomes **Default** on upgrade.
 - **Device VPN** routes IPv4 and IPv6 through a virtual adapter. TCP and mapped DNS use SSH forwarding. Optional UDP uses a session-only relay.
 - **An ordered server route** lets you add, remove, rename and reorder SSH servers. Direct single-server connections work too.
 - **One connection switch** lets you connect, cancel an attempt or disconnect the whole route. Opening the desktop app again restores its existing window and keeps the current connection.
@@ -36,15 +39,15 @@ Open [GitHub Releases](https://github.com/m-mardani/CompanyVpn/releases/latest) 
 
 | Platform | Package | Minimum system |
 | --- | --- | --- |
-| Android | `CompanyConnect-0.3.0-android.apk` | Android 10+, ARM64, ARMv7 or x86_64 |
-| Windows | `CompanyConnect-0.3.0-windows-x64-setup.exe` | Windows 10/11, x64 |
-| macOS / Apple Silicon | `CompanyConnect-0.3.0-macos-arm64.dmg` | macOS 13+, M-series Mac |
-| macOS / Intel | `CompanyConnect-0.3.0-macos-x64.dmg` | macOS 13+, Intel Mac |
-| Ubuntu | `CompanyConnect-0.3.0-ubuntu-amd64.deb` | Ubuntu 22.04+, x86_64 desktop |
+| Android | `CompanyConnect-0.4.0-android.apk` | Android 10+, ARM64, ARMv7 or x86_64 |
+| Windows | `CompanyConnect-0.4.0-windows-x64-setup.exe` | Windows 10/11, x64 |
+| macOS / Apple Silicon | `CompanyConnect-0.4.0-macos-arm64.dmg` | macOS 13+, M-series Mac |
+| macOS / Intel | `CompanyConnect-0.4.0-macos-x64.dmg` | macOS 13+, Intel Mac |
+| Ubuntu | `CompanyConnect-0.4.0-ubuntu-amd64.deb` | Ubuntu 22.04+, x86_64 desktop |
 
 - **Windows:** run the installer as your normal user. It installs per user and has an uninstaller. This release has no commercial code-signing certificate, so Windows may show an unknown-publisher warning.
 - **macOS:** open the DMG and drag Company Connect to Applications. This release is ad-hoc signed, without Apple notarization. If Gatekeeper blocks it, review the download and use **System Settings → Privacy & Security → Open Anyway**.
-- **Ubuntu** users can run `sudo apt install ./CompanyConnect-0.3.0-ubuntu-amd64.deb`, then launch Company Connect from Applications. A desktop keyring is needed only to remember passwords.
+- **Ubuntu** users can run `sudo apt install ./CompanyConnect-0.4.0-ubuntu-amd64.deb`, then launch Company Connect from Applications. A desktop keyring is needed only to remember passwords.
 - **Android:** download the APK to your device and allow installation from the browser/file manager when Android asks. The APK uses a normal Android release signature. Enter the route, tap Connect and approve Android's VPN prompt. Use Disconnect in the app or notification to stop it. Android's system VPN settings also allow revoking access.
 
 Compare downloaded files with `SHA256SUMS.txt` in the same release. Builds run on native GitHub runners; release notes link to the build and test evidence.
@@ -58,6 +61,8 @@ Compare downloaded files with `SHA256SUMS.txt` in the same release. Builds run o
 | Proxy only on desktop | Dedicated browser and explicitly configured SOCKS5 clients | SSH with TCP forwarding enabled |
 
 The optional [UDP relay](android/app/src/main/assets/udp_relay.py) runs in memory via an SSH exec channel. It uses Python’s standard library, opens outbound UDP sockets and exits with the session. It does not install files, start a listening service or require root. Only enable it on a server where you are allowed to run commands. If the relay cannot start, the status says **other UDP blocked**. UDP travels inside an ordered TCP connection and may be slower for calls or games.
+
+With **Relay UDP** enabled, the final server also checks DNS results for hostnames that list IPv6 first. When an IPv4 address is available, the device VPN prefers it for those sites to avoid delays on servers with unreliable IPv6 connectivity. IPv6-only names and explicit IPv6 destinations still work through servers with IPv6 access. If a TCP connection to the selected IPv4 address fails, the client retries the original hostname through SSH.
 
 This is a device VPN for applications. Raw ICMP, ping, IPsec ESP and arbitrary IP protocols are unsupported. It does not provide inbound port forwarding or cover other devices on your LAN. The first SSH connection, local loopback and essential network management traffic must remain reachable. The first server’s hostname may be resolved before VPN activation. The exit server must have internet access, including IPv6 if you need direct IPv6 destinations.
 
@@ -111,11 +116,7 @@ If cloning or pushing reports a hash-algorithm mismatch, use a current Git clien
 
 ### 3. Launch
 
-```bash
-COMPANY_CONNECT_PYTHON="$PWD/.venv/bin/python" ./run.sh
-```
-
-If your system Python already provides PySide6 and the other dependencies, run:
+The launcher uses `COMPANY_CONNECT_PYTHON` if set, then the project's `.venv/bin/python` if available, then `python3` on your PATH.
 
 ```bash
 ./run.sh
@@ -136,6 +137,17 @@ This package is available in [Ubuntu 26.04](https://packages.ubuntu.com/resolute
 
 </details>
 
+## Saved connections
+
+On Ubuntu, Windows, macOS and Android, use **Connection profile** to choose a saved route. The app opens the last selected profile. Your existing route appears as **Default** on upgrade.
+
+1. Disconnect before switching. Choose **+ New** on desktop or **+ New profile** on Android and give the connection a name.
+2. Enter the server details. Use **Add server** only for an additional hop on the same route.
+3. Choose **Save changes** on desktop or **Save route securely** on Android. Desktop passwords are saved only if you enable **Remember passwords**. On Ubuntu each profile can also have its own WireGuard configuration.
+4. Choose **Manage** to rename or delete the current profile. Deleting a profile leaves other routes and shared SSH host keys intact. Close dedicated browser windows before switching, as different connections can use the same local proxy port.
+
+Profiles stay on the device. Enter them separately on each device. The installers contain no saved connections.
+
 ## First connection
 
 1. Fill in the first server's **host**, **SSH port**, **username** and **password**.
@@ -146,11 +158,37 @@ This package is available in [Ubuntu 26.04](https://packages.ubuntu.com/resolute
 6. Click **Connect**, approve the system prompt and wait for the status. Use your normal apps. The dedicated company browser remains optional.
 7. Click **Disconnect** when finished. Closing the app also closes its SSH connections.
 
-Each server must be able to reach the next server's SSH address. The final server must be able to reach your internal websites.
+The device must be able to reach the first SSH host and port **before** the VPN starts. Each server must be able to reach the next server's SSH address. The final server must be able to reach your internal websites.
+
+On Ubuntu, an unsuccessful first connection returns control to **Connect**. Automatic reconnection starts only after the route has worked once. The Linux routing helper leaves TCP traffic to the first server's SSH port on the existing network policy. Traffic for other ports on that same address follows the device VPN.
 
 ![A fresh installation with blank fields](docs/images/first-launch.png)
 
 Renaming or reordering a server keeps its password associated with the same host, port and username. Editing that destination clears the password field. Mouse-wheel scrolling does not change port values; type a port explicitly to edit it.
+
+### Direct connections on Android
+
+Leave **Use laptop relay for this session** off, enter the SSH server details, and tap **Connect**. A saved relay code stays available but has no effect in direct mode. The phone and laptop can use different networks. Each device must be able to reach the first server’s SSH address and port on its own.
+
+The Android client follows the internet network selected by Android. If the first connection fails on a stable network, the app stops and shows the failed step. A TCP connection attempt has a 15-second budget per SSH hop. DNS, SSH negotiation and VPN setup take additional time. A network change interrupts SSH and starts a fresh connection on the new network. Open streams can break during the switch. After the first successful connection the VPN holds its routes during automatic retries. Before the first connection and after disconnect or terminal failure, ordinary device routing applies. Wait for **Connected · Direct** before sending private traffic.
+
+The VPN captures IPv4 and IPv6 routes. TCP and DNS use the final SSH server. For other UDP traffic leave **Relay UDP** on and check that the status includes UDP. Unsupported protocols are blocked. Throughput depends on the active network, SSH server, congestion and latency. Additional SSH hops and carrying UDP over TCP can slow streaming.
+
+### Optional Wi-Fi relay for Android
+
+If the phone cannot reach the first SSH server but a trusted laptop on the same Wi-Fi can, run the helper from this checkout.
+
+1. Verify the SSH server key independently and make sure OpenSSH on the laptop already trusts it. Use the same hostname and port in the phone profile and helper.
+2. Replace the example addresses below with the laptop's LAN address, the phone's current Wi-Fi address and the first server. Add `--ssh-port` for a nonstandard port.
+
+```bash
+python3 tools/phone_wifi.py --listen 192.168.1.10 --phone 192.168.1.20 --server ssh.example.org
+```
+
+3. Turn on **Use laptop relay for this session** and copy the code from your trusted laptop into **Laptop relay code** below the server list. Tap **Connect**. Keep the laptop awake and its network route available. If the LAN addresses change, restart the helper with the new addresses and update the code.
+4. Tap **Disconnect** to stop the VPN. The helper exits after ten minutes without a phone connection or immediately with Ctrl+C. The next connection defaults to direct SSH. The code stays encrypted on the phone until you clear it and save. During a switch to mobile data the app connects directly to the SSH server and keeps verifying the paired key. The relay is only used on Wi-Fi.
+
+The helper accepts one connection from the specified IPv4 address and forwards it to one fixed SSH endpoint. Use it on a trusted LAN only. A source address can be reassigned. The phone verifies the SSH host key against the code and any previously saved key before sending the password. Keep the code private because it includes network details. No USB cable is required during use.
 
 ## Internal websites
 
@@ -179,21 +217,24 @@ On desktop, the routing helper requests temporary routes, DNS settings and outbo
 
 | Data | Location |
 | --- | --- |
-| Route and preferences, without passwords | `~/.config/company-connect/settings.json` |
+| Original route and preferences, without passwords | `~/.config/company-connect/settings.json` |
+| Profile names and last selection | `~/.config/company-connect/profiles/index.json` |
+| Additional routes and preferences, without passwords | `~/.config/company-connect/profiles/<id>.json` |
 | Remembered desktop passwords | OS credential store: Secret Service / Keychain / Windows Credential Manager |
 | SSH host keys | `~/.local/share/company-connect/known_hosts` |
-| Dedicated browser profiles | `~/.local/share/company-connect/browser-profile/<port>/` |
+| Dedicated browser data | `~/.local/share/company-connect/browser-profile/`, separated by profile and port or transport |
 | Activity | Kept in the current app window |
 
 - Settings files use owner-only permissions. Passwords are excluded from the JSON configuration, process arguments and activity output.
 - There is no plaintext password-file fallback. If the keyring is unavailable, you can enter passwords for the current session.
+- For a new Linux profile directory on a separate volume, an empty `profiles/systemd-user` marker opts additional profiles into user-scoped `systemd-creds` encryption. Set this up before adding profiles. Encrypted `.cred` files are bound to the machine, user and profile ID. The original route and WireGuard keys continue to use Secret Service.
 - The first host key seen for a server is stored locally. A changed key stops the connection; existing host-key records remain in use when servers are reordered.
 - Packaged desktop SSH connections live inside the app process. The Linux source proxy-only backend uses a crash guard for OpenSSH processes. Normal disconnection closes the route in reverse order.
 - Runtime settings, browser profiles, host keys, environment files and private development artifacts are excluded by `.gitignore`.
 
 On Windows, desktop configuration and data live under `%LOCALAPPDATA%/CompanyConnect/`. On macOS they live under `~/Library/Application Support/CompanyConnect/`. Linux paths in the table remain compatible with existing installations.
 
-Android encrypts the complete profile, including passwords, using AES-GCM with an Android Keystore key. Encrypted profiles and SSH host keys are private to the app and excluded from backup. Uninstalling or using **Clear saved profile** removes the saved information. Android saves credentials when you connect so the foreground VPN service can access them; there is no desktop-style session-only checkbox.
+Android encrypts all profiles, including names and passwords, using AES-GCM with an Android Keystore key. Encrypted profiles and SSH host keys are private to the app and excluded from backup. Uninstalling or using **Manage → Clear all profiles** removes the saved information. Android saves credentials when you connect so the foreground VPN service can access them.
 
 Existing local installations can still read the older two-server settings format. On the first save, that settings file is retained as `settings.v1.backup.json`. The old keyring format is supported as well.
 
@@ -206,7 +247,9 @@ Existing local installations can still read the older two-server settings format
 | Other UDP blocked | Enable Relay UDP. The final SSH account must permit commands and already have Python 3.8 or later. TCP and mapped DNS still work. |
 | Ping fails | Use a normal HTTPS request to verify connectivity. ICMP is unsupported. |
 | Reconnecting repeatedly | Check the server number, address and port in the status/activity. Confirm the route order and that each host can reach the next one. |
-| Sign-in failed | Verify that server's username and password. Password failures stop automatic attempts. |
+| SSH works on the laptop but the phone times out | A laptop tunnel can reach servers that Wi-Fi alone cannot. See [Optional Wi-Fi relay](#optional-wi-fi-relay-for-android). |
+| SSH sign-in failed | Verify the username and password and confirm the server permits password login for this account. Android submits the saved password once per hop and stops on rejection, including “Too many authentication failures”. Correct the profile before tapping **Connect** again. |
+| SSH host key verification failed | Confirm the server fingerprint with its administrator before reconnecting. A changed key can indicate that the address points to a different server. |
 | Local port is in use | Select another local proxy port under **Sites & settings**. |
 | Forwarding is denied | Ask the server administrator whether your SSH account is allowed to create TCP forwards. |
 | Keyring unavailable | Unlock your desktop keyring and check the session D-Bus, `python3-gi` and `gir1.2-secret-1`. Session-only passwords remain available. |

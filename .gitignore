@@ -1,7 +1,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.venv/
+.venv
 .env
 .env.*
 *.log
@@ -11,6 +11,11 @@ known_hosts
 backups/
 private-development/
 settings*.json
+profiles.json
+**/profiles/*.json
+*.cred
+profile.enc
+*.wg.conf
 preferences.json
 .ssh/
 *.pem

@@ -120,14 +120,17 @@ class Network:
             rules = json.loads(run(*ip, "-j", "rule", "show"))
             if any(0 < item.get("priority", 0) <= 3 for item in rules):
                 raise RuntimeError("Existing policy routing takes precedence")
-            if version == self.peer.version:
-                self.add((*ip, "rule"), "pref", "1", "to", str(self.peer), "lookup", "main")
             if version == 6:
                 self.add((*ip, "rule"), "pref", "2", "to", "ff02::/16", "lookup", "main")
             # Allocate a private routing table. Never flush a pre-existing table.
             number = str(100000 + secrets.randbelow(100000000))
             self.add((*ip, "route"), "default", "dev", self.name, "table", number)
-            self.add((*ip, "rule"), "pref", "3", "lookup", number)
+            # Let the SSH transport fall through to the same policy rules that
+            # established it. Other ports on the same host still use the VPN.
+            selector = ()
+            if version == self.peer.version:
+                selector = ("not", "to", str(self.peer), "ipproto", "tcp", "dport", str(self.ssh_port))
+            self.add((*ip, "rule"), "pref", "3", *selector, "lookup", number)
         self.stage = "dns"
         self.linux_dns()
 

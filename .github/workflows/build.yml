@@ -82,6 +82,7 @@ jobs:
           python -m unittest discover -s tests -p test_native.py -v
           python -m unittest discover -s tests -p test_vpn.py -v
           python -m unittest discover -s tests -p test_ui.py -v
+          python -m unittest discover -s tests -p test_profiles.py -v
           python -m unittest discover -s tests -p test_single_instance.py -v
           python -m unittest discover -s tests -p test_keyring.py -v
       - name: Verify device routing on disposable VM
@@ -170,7 +171,7 @@ jobs:
         if: always()
         run: |
           mkdir -p release-artifacts
-          cp android/app/build/outputs/apk/release/*unsigned.apk release-artifacts/CompanyConnect-0.3.0-android-unsigned.apk 2>/dev/null || true
+          cp android/app/build/outputs/apk/release/*unsigned.apk release-artifacts/CompanyConnect-0.4.0-android-unsigned.apk 2>/dev/null || true
           cp /tmp/android-vpn-forwards.json release-artifacts/ 2>/dev/null || true
           cp /tmp/ssh-fixture.log release-artifacts/ 2>/dev/null || true
           if [ ! -s release-artifacts/emulator-logcat.txt ]; then timeout 15s adb logcat -d > release-artifacts/emulator-logcat.txt 2>/dev/null || true; fi

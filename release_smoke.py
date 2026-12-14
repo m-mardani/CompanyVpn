@@ -7,7 +7,7 @@ from unittest import mock
 
 
 def run(application, window_class, style):
-    from core import Settings
+    from core import ProfileCatalog, Settings
     from version import VERSION
     import asyncssh
     import keyring
@@ -19,7 +19,7 @@ def run(application, window_class, style):
     with mock.patch.object(module, 'load_settings', return_value=Settings()), \
          mock.patch.object(module, 'SecretVault', EmptyVault), \
          mock.patch.object(window_class, 'run_job', immediate):
-        window = window_class()
+        window = window_class(catalog=ProfileCatalog())
         window.show()
         application.processEvents()
         assert len(window.server_cards) == 1

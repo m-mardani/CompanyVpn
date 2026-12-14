@@ -13,7 +13,11 @@ class SSH(asyncssh.SSHServer):
     def connection_made(self,conn):self.conn=conn
     def begin_auth(self,user):return True
     def password_auth_supported(self):return True
-    def validate_password(self,user,password):return user==f'user{self.index}' and password==f'fixture-password-{self.index}'
+    def validate_password(self,user,password):
+        if user=='fixture-disconnect':
+            self.conn.disconnect(asyncssh.DISC_PROTOCOL_ERROR,'Too many authentication failures')
+            return False
+        return user==f'user{self.index}' and password==f'fixture-password-{self.index}'
     def connection_requested(self,host,port,*a):
         hits.append([self.index,host,port]);Path('/tmp/android-vpn-forwards.json').write_text(json.dumps(hits))
         if self.index<3 and host=='127.0.0.1' and port==[27602,27604,27605][self.index]:return True
@@ -35,7 +39,8 @@ async def relay_process(process):
     if process.command != command:
         process.exit(1)
         return
-    child = await asyncio.create_subprocess_exec(sys.executable, "-I", "-B", "-u", str(path),
+    fixture = Path(__file__).with_name("relay_fixture.py")
+    child = await asyncio.create_subprocess_exec(sys.executable, "-I", "-B", "-u", str(fixture),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     async def copy(reader, writer):
         while data := await reader.read(32768):

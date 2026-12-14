@@ -7,7 +7,28 @@ import hashlib
 import hmac
 import os
 from pathlib import Path
+import socket
+import sys
 import threading
+
+
+def prepare_socket_limit(log):
+    """Reserve room for the packet bridge, SOCKS clients and desktop UI."""
+    if sys.platform != 'linux':
+        return
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft == resource.RLIM_INFINITY or soft >= 4096:
+        return
+    target = 4096 if hard == resource.RLIM_INFINITY else min(4096, hard)
+    if target > soft:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+            soft = target
+        except (OSError, ValueError):
+            pass
+    if soft < 4096:
+        log(f'Only {soft} file descriptors available. Limiting simultaneous VPN connections.')
 
 
 class NativeTunnelController(threading.Thread):
@@ -28,6 +49,8 @@ class NativeTunnelController(threading.Thread):
         self.listener = None
         self.processes = []
         self.vpn = self.udp = self.peer = None
+        self.ever_connected = False
+        self.retry_count = 0
         self.hostkey_lock = threading.Lock()
 
     def log(self, text):
@@ -86,15 +109,19 @@ class NativeTunnelController(threading.Thread):
             return True
 
     async def close_route(self):
+        listener, self.listener = self.listener, None
+        if listener:
+            listener.close()
+            # A browser can leave a SOCKS handshake open without an SSH channel.
+            # AsyncSSH wraps the asyncio servers but doesn't expose abort_clients.
+            for server in getattr(listener, '_servers', ()):
+                if hasattr(server, 'abort_clients'):
+                    server.abort_clients()
         if self.vpn:
             await self.vpn.bridge.detach()
         if self.udp:
             await self.udp.close()
             self.udp = None
-        if self.listener:
-            self.listener.close()
-            await self.listener.wait_closed()
-            self.listener = None
         for connection in reversed(self.connections):
             connection.close()
             try:
@@ -102,6 +129,13 @@ class NativeTunnelController(threading.Thread):
             except (asyncio.TimeoutError, OSError):
                 connection.abort()
         self.connections.clear()
+        if listener:
+            # Python 3.12+ waits for accepted clients too. Always close the
+            # upstream channels first, and bound the wait on older backends.
+            try:
+                await asyncio.wait_for(listener.wait_closed(), timeout=1)
+            except asyncio.TimeoutError:
+                self.log('Stopped accepting proxy connections. A client did not close in time.')
 
     async def session(self):
         import asyncssh
@@ -131,7 +165,15 @@ class NativeTunnelController(threading.Thread):
                 raise TunnelFailure(f'Sign-in to server {index + 1} failed. Check its username and password.', False) from None
             except asyncssh.HostKeyNotVerifiable:
                 raise TunnelFailure(f'The host key of server {index + 1} has changed or is not trusted.', False) from None
-            except (OSError, asyncssh.Error, asyncio.TimeoutError) as error:
+            except (socket.gaierror, ConnectionRefusedError, asyncio.TimeoutError) as error:
+                if isinstance(error, socket.gaierror):
+                    reason = 'could not be resolved. Check its hostname and DNS.'
+                elif isinstance(error, ConnectionRefusedError):
+                    reason = 'refused the connection. Check the SSH port.'
+                else:
+                    reason = 'timed out. Check that the SSH server is reachable from this network.'
+                raise TunnelFailure(f'Server {index + 1} (SSH port {endpoint.port}) {reason}') from None
+            except (OSError, asyncssh.Error) as error:
                 self.log(f'Server {index + 1}: {type(error).__name__}')
                 raise TunnelFailure(f'Server {index + 1} ({endpoint.host}:{endpoint.port}) could not be reached.') from None
             self.connections.append(connection)
@@ -160,6 +202,8 @@ class NativeTunnelController(threading.Thread):
             status = 'Device VPN · TCP, UDP and DNS' if self.udp else 'Device VPN · TCP and DNS · other UDP blocked'
         else:
             status = 'Proxy only · system routing unchanged'
+        self.ever_connected = True
+        self.retry_count = 0
         self.on_state('connected', status)
         self.log(f'All {len(self.connections)} server connections are ready.')
         tasks = [asyncio.create_task(connection.wait_closed()) for connection in self.connections]
@@ -185,7 +229,6 @@ class NativeTunnelController(threading.Thread):
         self.async_stop = asyncio.Event()
         if self.stop_event.is_set():
             return
-        attempts = 0
         while not self.stop_event.is_set():
             work = asyncio.create_task(self.session())
             stopping = asyncio.create_task(self.async_stop.wait())
@@ -197,10 +240,10 @@ class NativeTunnelController(threading.Thread):
                     return
                 await work
             except TunnelFailure as error:
-                if not error.retryable or not self.settings.reconnect:
+                if not self.ever_connected or not error.retryable or not self.settings.reconnect:
                     raise
-                attempts += 1
-                delay = min(30, 3 * 2 ** min(attempts - 1, 4))
+                self.retry_count += 1
+                delay = min(30, 3 * 2 ** min(self.retry_count - 1, 4))
                 self.on_state('reconnecting', f'{error} Retrying in {delay} seconds…')
                 await self.close_route()
                 try:
@@ -221,9 +264,17 @@ class NativeTunnelController(threading.Thread):
                 await asyncio.gather(stopping, return_exceptions=True)
                 await self.close_route()
 
+    async def shutdown(self):
+        try:
+            await self.close_route()
+        finally:
+            if self.vpn:
+                await self.vpn.close()
+
     def run(self):
         error = None
         try:
+            prepare_socket_limit(self.log)
             self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             self.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.loop)
@@ -234,11 +285,14 @@ class NativeTunnelController(threading.Thread):
                 self.log(error)
         finally:
             if self.loop:
-                self.loop.run_until_complete(self.close_route())
-                if self.vpn:
-                    self.loop.run_until_complete(self.vpn.close())
-                self.loop.run_until_complete(self.loop.shutdown_asyncgens())
-                self.loop.close()
+                try:
+                    self.loop.run_until_complete(self.shutdown())
+                    self.loop.run_until_complete(self.loop.shutdown_asyncgens())
+                except Exception as exc:
+                    error = 'Could not confirm VPN cleanup. Check networking before reconnecting.'
+                    self.log(f'{error} ({type(exc).__name__})')
+                finally:
+                    self.loop.close()
             self.passwords.clear()
             self.on_state('error' if error else 'disconnected', error or 'Connection is off')
             self.on_finished()

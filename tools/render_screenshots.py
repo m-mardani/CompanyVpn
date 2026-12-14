@@ -35,7 +35,7 @@ def render(application, settings, directory, name, page=0):
          mock.patch.object(desktop, "SecretVault", EmptyVault), \
          mock.patch.object(desktop, "save_settings"), \
          mock.patch.object(desktop.MainWindow, "run_job", immediate_job):
-        window = desktop.MainWindow()
+        window = desktop.MainWindow(catalog=desktop.ProfileCatalog())
         window.resize(1160, 940)
         window.show()
         process_events(application)
@@ -50,8 +50,7 @@ def render(application, settings, directory, name, page=0):
 
 def main():
     application = W.QApplication.instance() or W.QApplication([])
-    application.setStyle("Fusion")
-    application.setStyleSheet(desktop.STYLE)
+    desktop.configure_theme(application)
     directory = ROOT / "docs/images"
     directory.mkdir(parents=True, exist_ok=True)
     examples = Settings(

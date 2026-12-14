@@ -3,6 +3,7 @@ package io.github.companyvpn;
 import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.Session;
 import java.io.*;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -15,6 +16,15 @@ final class DatagramRelay implements AutoCloseable {
     private final DataInputStream input;
     private final DataOutputStream output;
     private final ConcurrentMap<Integer,Socket> peers = new ConcurrentHashMap<>();
+    private static final int LOOKUP = 3; // No valid UDP frame has a three-byte header.
+    private final ConcurrentMap<Integer,CompletableFuture<String>> lookups = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String,CompletableFuture<String>> pending = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String,Target> cache = new ConcurrentHashMap<>();
+    private static final class Target {
+        final String address;
+        final long created = System.nanoTime();
+        Target(String address) { this.address = address; }
+    }
     private final AtomicInteger next = new AtomicInteger();
     private volatile boolean closed;
 
@@ -29,7 +39,7 @@ final class DatagramRelay implements AutoCloseable {
         channel = (ChannelExec)session.openChannel("exec");
         try {
             channel.setCommand(command);
-            input = new DataInputStream(channel.getInputStream());
+            input = new DataInputStream(new BufferedInputStream(channel.getInputStream(), 32768));
             output = new DataOutputStream(channel.getOutputStream());
             channel.connect(10000);
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
@@ -50,6 +60,10 @@ final class DatagramRelay implements AutoCloseable {
 
     static byte[] readFrame(DataInputStream in) throws IOException {
         int size = in.readUnsignedShort(), header = in.readUnsignedByte();
+        return readFrame(in,size,header);
+    }
+
+    private static byte[] readFrame(DataInputStream in, int size, int header) throws IOException {
         if (header < 8 || size > 65507) throw new IOException("Invalid UDP frame");
         byte[] frame = new byte[header + size];
         frame[0] = (byte)(size >>> 8);
@@ -57,6 +71,59 @@ final class DatagramRelay implements AutoCloseable {
         frame[2] = (byte)header;
         in.readFully(frame, 3, frame.length - 3);
         return frame;
+    }
+
+    // Only the server resolves these names. Normal SSH forwarding still
+    // handles private and IPv6-only hosts if the relay returns no address.
+    String tcpTarget(String host) throws InterruptedException {
+        if (closed || host.isEmpty() || host.length() > 253) return host;
+        Target cached = cache.get(host);
+        if (cached != null && System.nanoTime() - cached.created < TimeUnit.SECONDS.toNanos(30))
+            return cached.address;
+        byte[] name = host.getBytes(StandardCharsets.US_ASCII);
+        int number = next.incrementAndGet();
+        CompletableFuture<String> reply = new CompletableFuture<>();
+        // Browsers often open several sockets for the same name in parallel.
+        // Share the in-flight SSH request without serializing unrelated hosts.
+        CompletableFuture<String> inFlight = pending.putIfAbsent(host, reply);
+        if (inFlight != null) {
+            try {
+                String address = inFlight.get(4, TimeUnit.SECONDS);
+                return address == null ? host : address;
+            } catch (ExecutionException | TimeoutException unavailable) {
+                return host;
+            }
+        }
+        lookups.put(number, reply);
+        try {
+            synchronized (output) {
+                if (closed) return host;
+                output.writeInt(number);
+                output.writeShort(name.length);
+                output.writeByte(LOOKUP);
+                output.write(name);
+                output.flush();
+            }
+            String address = reply.get(4, TimeUnit.SECONDS);
+            if (address == null) address = host;
+            if (cache.size() >= 512) cache.clear();
+            cache.put(host, new Target(address));
+            return address;
+        } catch (IOException | ExecutionException | TimeoutException unavailable) {
+            return host;
+        } finally {
+            reply.complete(null);
+            lookups.remove(number);
+            pending.remove(host, reply);
+        }
+    }
+
+    static String readLookup(DataInputStream input, int size) throws IOException {
+        if (size == 0) return null;
+        if (size != 4) throw new IOException("Invalid address reply");
+        byte[] bytes = new byte[4];
+        input.readFully(bytes);
+        return InetAddress.getByAddress(bytes).getHostAddress();
     }
 
     void associate(Socket socket, DataInputStream local) throws IOException {
@@ -80,7 +147,14 @@ final class DatagramRelay implements AutoCloseable {
         try {
             while (!closed) {
                 int number = input.readInt();
-                byte[] frame = readFrame(input);
+                int size = input.readUnsignedShort(), header = input.readUnsignedByte();
+                if (header == LOOKUP) {
+                    String address = readLookup(input, size);
+                    CompletableFuture<String> reply = lookups.get(number);
+                    if (reply != null) reply.complete(address);
+                    continue;
+                }
+                byte[] frame = readFrame(input,size,header);
                 Socket target = peers.get(number);
                 if (target != null) {
                     try { target.getOutputStream().write(frame); }
@@ -96,6 +170,9 @@ final class DatagramRelay implements AutoCloseable {
 
     public void close() {
         closed = true;
+        for (CompletableFuture<String> reply : lookups.values()) reply.complete(null);
+        lookups.clear();
+        cache.clear();
         channel.disconnect();
         for (Socket s : peers.values()) try { s.close(); } catch (IOException ignored) {}
         peers.clear();

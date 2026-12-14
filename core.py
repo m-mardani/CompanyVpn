@@ -39,6 +39,84 @@ def platform_paths(platform=None, home=None, environment=None):
 DATA_DIR, CONFIG_DIR = platform_paths()
 
 
+def check_profile_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"default|[0-9a-f]{32}", value):
+        raise ValueError("Invalid profile identifier.")
+    return value
+
+
+def settings_path(profile_id):
+    check_profile_id(profile_id)
+    if profile_id == "default":
+        return CONFIG_DIR / "settings.json"
+    return CONFIG_DIR / "profiles" / (profile_id + ".json")
+
+
+def write_private_bytes(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def write_private_json(path, value):
+    write_private_bytes(path, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8"))
+
+
+@dataclasses.dataclass(frozen=True)
+class ProfileCatalog:
+    """Names are display text only. Paths and keyring slots use stable IDs."""
+    active: str = "default"
+    names: dict[str, str] = dataclasses.field(default_factory=lambda: {"default": "Default"})
+
+    def __post_init__(self):
+        if self.active not in self.names:
+            raise ValueError("Missing selected profile.")
+        seen = set()
+        for key, name in self.names.items():
+            check_profile_id(key)
+            if not isinstance(name, str) or not name or len(name) > 60 or name != name.strip() or not name.isprintable():
+                raise ValueError("Enter a profile name of 1 to 60 characters.")
+            if name.casefold() in seen:
+                raise ValueError("That profile name is already in use.")
+            seen.add(name.casefold())
+
+    @classmethod
+    def load(cls):
+        path = CONFIG_DIR / "profiles" / "index.json"
+        if not path.exists():
+            return cls()
+        return cls(**json.loads(path.read_text(encoding="utf-8")))
+
+    def save(self):
+        write_private_json(CONFIG_DIR / "profiles" / "index.json", dataclasses.asdict(self))
+
+    def create(self, name):
+        key = secrets.token_hex(16)
+        return ProfileCatalog(key, {**self.names, key: name.strip()})
+
+    def rename(self, name):
+        return ProfileCatalog(self.active, {**self.names, self.active: name.strip()})
+
+    def select(self, key):
+        return ProfileCatalog(key, self.names)
+
+    def remove_current(self):
+        names = {k: v for k, v in self.names.items() if k != self.active}
+        if not names:
+            key = secrets.token_hex(16)
+            return ProfileCatalog(key, {key: "Default"})
+        return ProfileCatalog(next(iter(names)), names)
+
+
 @dataclasses.dataclass(frozen=True)
 class Endpoint:
     host: str
@@ -74,13 +152,21 @@ class Settings:
     remember_passwords: bool = True
     device_vpn: bool = True
     relay_udp: bool = True
+    transport: str = "ssh"
+    wg_kill: bool = False
+    profile_id: str = "default"
 
     def validate(self):
+        check_profile_id(self.profile_id)
+        if self.transport not in ("ssh", "wireguard") or type(self.wg_kill) is not bool:
+            raise ValueError("Invalid connection type.")
         if type(self.device_vpn) is not bool or type(self.relay_udp) is not bool:
             raise ValueError("Invalid device routing mode.")
         if not self.servers:
             raise ValueError("Add at least one server to your route.")
         for index, server in enumerate(self.servers):
+            if self.transport == "wireguard" and not server.host and not server.user:
+                continue
             try:
                 server.validate()
             except ValueError as error:
@@ -105,11 +191,13 @@ class Settings:
         return hashlib.sha256(value.encode()).hexdigest()
 
 
-def load_settings(path=None):
-    path = Path(path or CONFIG_DIR / "settings.json")
+def load_settings(path=None, *, profile_id=None):
+    if profile_id is None:
+        profile_id = ProfileCatalog.load().active if path is None else "default"
+    path = Path(path) if path is not None else settings_path(profile_id)
     if not path.exists():
-        return Settings()
-    data = json.loads(path.read_text())
+        return Settings(profile_id=profile_id)
+    data = json.loads(path.read_text(encoding="utf-8"))
     data.pop("version", None)
     # Existing accounts have never opted into running a remote command.
     data.setdefault("relay_udp", False)
@@ -119,15 +207,16 @@ def load_settings(path=None):
         # Read v1 without altering the running app's file or any stored credentials.
         servers = (Endpoint(**data.pop("jump"), name="Public gateway"),
                    Endpoint(**data.pop("gateway"), name="Company gateway"))
-    result = Settings(servers=servers, **data)
+    result = Settings(servers=servers, profile_id=profile_id, **data)
     result.validate()
     return result
 
 
 def save_settings(settings, path=None):
     settings.validate()
-    path = Path(path or CONFIG_DIR / "settings.json")
+    path = Path(path) if path is not None else settings_path(settings.profile_id)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    original = None
     if path.exists():
         original = path.read_bytes()
         try:
@@ -142,21 +231,16 @@ def save_settings(settings, path=None):
                     stream.write(original)
             except FileExistsError:
                 pass
-    fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w") as stream:
-            json.dump({"version": 3, **dataclasses.asdict(settings)}, stream, ensure_ascii=False, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    data = dataclasses.asdict(settings)
+    data.pop("profile_id")
+    payload = json.dumps({"version": 3, **data}, ensure_ascii=False, indent=2).encode("utf-8")
+    if original != payload:
+        write_private_bytes(path, payload)
 
 
 class LibSecretVault:
     """GNOME/libsecret; deliberately no plaintext fallback."""
+    slot = "default"
     def __init__(self):
         import gi
         gi.require_version("Secret", "1")
@@ -166,10 +250,10 @@ class LibSecretVault:
                                         {"profile": Secret.SchemaAttributeType.STRING})
 
     def _read(self):
-        return self.api.password_lookup_sync(self.schema, {"profile": "default"}, None)
+        return self.api.password_lookup_sync(self.schema, {"profile": self.slot}, None)
 
     def _write(self, data):
-        if not self.api.password_store_sync(self.schema, {"profile": "default"}, self.api.COLLECTION_DEFAULT,
+        if not self.api.password_store_sync(self.schema, {"profile": self.slot}, self.api.COLLECTION_DEFAULT,
                                             "Company Connect — local SSH passwords", json.dumps(data), None):
             raise RuntimeError("Passwords could not be saved in the system keyring.")
 
@@ -200,10 +284,11 @@ class LibSecretVault:
         allowed = {server.credential_key() for server in settings.servers}
         credentials.update({key: value for key, value in passwords.items() if key in allowed})
         data = {"version": 2, "credentials": credentials}
-        self._write(data)
+        if not existing or json.loads(existing) != data:
+            self._write(data)
 
     def clear(self):
-        self.api.password_clear_sync(self.schema, {"profile": "default"}, None)
+        self.api.password_clear_sync(self.schema, {"profile": self.slot}, None)
 
 
 class SystemKeyringVault(LibSecretVault):
@@ -227,7 +312,7 @@ class SystemKeyringVault(LibSecretVault):
                 collection = secretstorage.get_default_collection(connection)
                 if collection.is_locked():
                     collection.unlock()
-                for item in collection.search_items({"xdg:schema": "ir.companyconnect.Credentials", "profile": "default"}):
+                for item in collection.search_items({"xdg:schema": "ir.companyconnect.Credentials", "profile": self.slot}):
                     if item.is_locked():
                         item.unlock()
                     return item.get_secret().decode()
@@ -249,19 +334,62 @@ class SystemKeyringVault(LibSecretVault):
             collection = secretstorage.get_default_collection(connection)
             if collection.is_locked():
                 collection.unlock()
-            for item in collection.search_items({"xdg:schema": "ir.companyconnect.Credentials", "profile": "default"}):
+            for item in collection.search_items({"xdg:schema": "ir.companyconnect.Credentials", "profile": self.slot}):
                 if item.is_locked():
                     item.unlock()
                 item.delete()
 
 
-def SecretVault():
+class SystemdUserVault(LibSecretVault):
+    """Explicit Linux storage for a profile directory on a separate volume."""
+    def __init__(self, profile_id):
+        self.slot = check_profile_id(profile_id)
+        self.path = CONFIG_DIR / "profiles" / (self.slot + ".cred")
+
+    def _transform(self, action, content):
+        mode = "--with-key=host" if action == "encrypt" else "--refuse-null"
+        command = ["/usr/bin/systemd-creds", action, "--user", mode,
+                   "--name=company-connect-" + self.slot, "-", "-"]
+        env = os.environ.copy()
+        if getattr(sys, "frozen", False):
+            env["LD_LIBRARY_PATH"] = env.get("LD_LIBRARY_PATH_ORIG", "")
+        try:
+            return subprocess.run(command, input=content, capture_output=True,
+                                  check=True, timeout=15, env=env).stdout
+        except (OSError, subprocess.SubprocessError):
+            raise RuntimeError("The systemd user credential store is unavailable.") from None
+
+    def _read(self):
+        if not self.path.exists():
+            return None
+        return self._transform("decrypt", self.path.read_bytes()).decode("utf-8")
+
+    def _write(self, data):
+        sealed = self._transform("encrypt", json.dumps(data).encode("utf-8"))
+        write_private_bytes(self.path, sealed)
+
+    def clear(self):
+        self.path.unlink(missing_ok=True)
+
+
+def SecretVault(profile_id="default"):
+    check_profile_id(profile_id)
+    if sys.platform == "linux" and profile_id != "default":
+        directory = CONFIG_DIR / "profiles"
+        if (directory / "systemd-user").is_file() or (directory / (profile_id + ".cred")).is_file():
+            return SystemdUserVault(profile_id)
+    vault = None
     if sys.platform == "linux" and not getattr(sys, "frozen", False):
         try:
-            return LibSecretVault()
+            vault = LibSecretVault()
         except (ImportError, ValueError):
             pass
-    return SystemKeyringVault()
+    if vault is None:
+        vault = SystemKeyringVault()
+        if profile_id != "default":
+            vault.ACCOUNT += "-" + profile_id
+    vault.slot = profile_id
+    return vault
 
 
 class AskpassBroker:
@@ -493,6 +621,10 @@ class OpenSSHTunnelController(threading.Thread):
             return TunnelFailure(f"The host key of {label} has changed. Connection stopped for review.", False)
         if "address already in use" in low:
             return TunnelFailure("The local port is in use. Choose another port.", False)
+        if "connection timed out" in low or "operation timed out" in low:
+            return TunnelFailure(f"SSH to {label} timed out. Check the server port and network access.")
+        if "connection refused" in low:
+            return TunnelFailure(f"SSH to {label} was refused. Check the SSH port.")
         return TunnelFailure(f"The connection to {label} was lost or could not be established.")
 
     def _wait_listener(self, process, port, index, last):
@@ -545,6 +677,7 @@ class OpenSSHTunnelController(threading.Thread):
                            for index, server in enumerate(self.settings.servers)}
             self.broker = AskpassBroker(credentials, self.log)
             attempts = 0
+            ever_connected = False
             while not self.stop_event.is_set():
                 try:
                     if not port_available(self.settings.socks_port):
@@ -567,6 +700,7 @@ class OpenSSHTunnelController(threading.Thread):
                     if self.stop_event.is_set():
                         break
                     attempts = 0
+                    ever_connected = True
                     self.on_state("connected", "Connected to your workspace")
                     self.log(f"All {len(self.settings.servers)} server connections are ready. Company browser available.")
                     while not self.stop_event.wait(0.5):
@@ -578,7 +712,7 @@ class OpenSSHTunnelController(threading.Thread):
                     self._cleanup()
                     if self.stop_event.is_set():
                         break
-                    if not error.retryable or not self.settings.reconnect:
+                    if not ever_connected or not error.retryable or not self.settings.reconnect:
                         raise
                     attempts += 1
                     delay = min(30, 3 * 2 ** min(attempts - 1, 4))
@@ -604,8 +738,15 @@ def browser_command(settings, url, data_dir=DATA_DIR):
     executable = find_browser()
     if not executable:
         raise RuntimeError("Chrome or Chromium was not found on this computer.")
-    profile = Path(data_dir) / "browser-profile" / str(settings.socks_port)
+    native = settings.transport == "wireguard"
+    base = Path(data_dir) / "browser-profile"
+    if settings.profile_id != "default":
+        base /= check_profile_id(settings.profile_id)
+    profile = base / ("wireguard" if native else str(settings.socks_port))
     profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if native:
+        return [executable, f"--user-data-dir={profile}", "--no-proxy-server", "--no-first-run",
+                "--no-default-browser-check", "--new-window", url]
     return [executable, f"--user-data-dir={profile}", f"--proxy-server=socks5://127.0.0.1:{settings.socks_port}",
             "--proxy-bypass-list=<-loopback>", "--no-first-run", "--no-default-browser-check",
             "--disable-quic", "--disable-background-networking",

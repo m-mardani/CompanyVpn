@@ -65,13 +65,36 @@ public class VpnIntegrationTest {
         assertFalse("VPN service failed to stop",CompanyVpnService.active);new ProfileStore(context).clear();
         if(scenario!=null)scenario.close();
     }
+    @Test public void savedRelayCodeNeverForcesTheNextConnectionOntoWifi()throws Exception {
+        Profile p=new ProfileStore(context).load();
+        p.wifiRelay="old pairing for a different server";
+        p.useWifiRelay=true;
+        Profile loaded=Profile.decode(p.encode());
+        loaded.validate();
+        assertFalse(loaded.useWifiRelay);
+        assertNull(loaded.relay());
+        assertEquals(p.wifiRelay,loaded.wifiRelay);
+        loaded.useWifiRelay=true;
+        assertThrows(IllegalArgumentException.class,loaded::validate);
+    }
     @Test public void wrongPasswordStopsWithoutReconnecting()throws Exception {
+        assertSignInStops("user0");
+    }
+    @Test public void serverAuthenticationDisconnectStopsWithoutReconnecting()throws Exception {
+        assertSignInStops("fixture-disconnect");
+    }
+    private void assertSignInStops(String user)throws Exception {
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).wait(Until.hasObject(By.text("Connect")),10000);
-        Profile p=new ProfileStore(context).load();p.servers.get(0).password="deliberately-wrong-fixture-password";new ProfileStore(context).save(p);
+        Profile p=new ProfileStore(context).load();
+        p.servers.get(0).user=user;
+        p.servers.get(0).password="deliberately-wrong-fixture-password";
+        new ProfileStore(context).save(p);
+        CompanyVpnService.status="Starting sign-in test";
         context.startForegroundService(new Intent(context,CompanyVpnService.class));
         long until=System.currentTimeMillis()+30000;
         do {Thread.sleep(200);}while((CompanyVpnService.active||!CompanyVpnService.status.contains("failed"))&&System.currentTimeMillis()<until);
-        assertFalse(CompanyVpnService.active);assertTrue(CompanyVpnService.status,CompanyVpnService.status.contains("failed"));
+        assertFalse(CompanyVpnService.active);
+        assertTrue(CompanyVpnService.status,CompanyVpnService.status.startsWith("SSH sign-in failed"));
     }
     @Test public void forwardingOnlyBlocksUdp()throws Exception {
         Profile p=new ProfileStore(context).load();p.relayUdp=false;new ProfileStore(context).save(p);
@@ -91,8 +114,10 @@ public class VpnIntegrationTest {
         assertTrue(CompanyVpnService.status,CompanyVpnService.status.startsWith("Connected"));
         assertNull(VpnService.prepare(context));
         assertTrue(CompanyVpnService.status,CompanyVpnService.status.contains("TCP, UDP"));
+        assertTrue(CompanyVpnService.status,CompanyVpnService.status.contains("Direct"));
         udpEcho();
         assertEquals("ANDROID_VPN_OK",fetch("192.0.2.123"));
+        assertEquals("ANDROID_VPN_OK",fetch("dualstack.company.test"));
         assertEquals("ANDROID_VPN_OK",fetch("fixture.company.test"));
         context.startService(new Intent(context,CompanyVpnService.class).setAction(CompanyVpnService.STOP));
         until=System.currentTimeMillis()+15000;while(CompanyVpnService.active&&System.currentTimeMillis()<until)Thread.sleep(100);

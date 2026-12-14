@@ -37,4 +37,20 @@ public class SocksProtocolTest {
     @Test(expected=IOException.class) public void malformedUdpHeadersRejected() throws Exception {
         DatagramRelay.readFrame(new DataInputStream(new ByteArrayInputStream(new byte[]{0,0,1})));
     }
+    @Test public void lookupReplyPreservesFollowingDatagram() throws Exception {
+        byte[] packet={0,1,10,1,(byte)192,0,2,5,1,2,42};
+        ByteArrayOutputStream stream=new ByteArrayOutputStream();
+        stream.write(new byte[]{(byte)192,0,2,7});
+        stream.write(packet);
+        DataInputStream in=new DataInputStream(new ByteArrayInputStream(stream.toByteArray()));
+        assertNull(DatagramRelay.readLookup(in,0));
+        assertEquals("192.0.2.7",DatagramRelay.readLookup(in,4));
+        assertArrayEquals(packet,DatagramRelay.readFrame(in));
+    }
+    @Test(expected=IOException.class) public void invalidAddressReplyRejected() throws Exception {
+        DatagramRelay.readLookup(new DataInputStream(new ByteArrayInputStream(new byte[8])),8);
+    }
+    @Test(expected=IOException.class) public void udpClientsCannotSubmitLookupFrames() throws Exception {
+        DatagramRelay.readFrame(new DataInputStream(new ByteArrayInputStream(new byte[]{0,1,3,42})));
+    }
 }

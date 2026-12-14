@@ -277,6 +277,17 @@ class IntegrationTests(unittest.TestCase):
             self.wait_state('error')
             self.assertEqual(self.fixture.auth_attempts, [0, 0])
 
+    def test_initial_ssh_refusal_returns_control_without_retrying(self):
+        with socket.socket() as unused:
+            unused.bind(('127.0.0.1', 0))
+            server = dataclasses.replace(self.fixture.endpoints()[0], port=unused.getsockname()[1])
+            settings = dataclasses.replace(self.fixture.settings(), servers=(server,))
+            self.start_controller(settings=settings, passwords={server.credential_key(): 'fixture-only'})
+            self.controller.join(5)
+            self.assertFalse(self.controller.is_alive())
+            self.assertEqual([state for state, _ in self.states], ['connecting', 'error'])
+            self.assertIn('refused', self.states[-1][1].lower())
+
     def test_real_chrome_uses_tunnel_and_never_falls_back_to_direct_when_off(self):
         self.start_controller()
         self.wait_state('connected')

@@ -1,16 +1,49 @@
 """Native desktop transport tests, executable on Linux, macOS and Windows."""
 import asyncio
 import dataclasses
+import socket
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_core import Fixture
 from core import platform_paths, port_available, socks_connect
-from native_transport import NativeTunnelController
+from native_transport import NativeTunnelController, prepare_socket_limit
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux file descriptor limits')
+class SocketLimitTests(unittest.TestCase):
+    def test_raise_only_soft_limit_and_respect_hard_limit(self):
+        import resource
+        for hard, expected in ((524288, 4096), (2048, 2048), (resource.RLIM_INFINITY, 4096)):
+            with self.subTest(hard=hard), \
+                    mock.patch.object(resource, 'getrlimit', return_value=(1024, hard)), \
+                    mock.patch.object(resource, 'setrlimit') as change:
+                prepare_socket_limit(mock.Mock())
+                change.assert_called_once_with(resource.RLIMIT_NOFILE, (expected, hard))
+
+    def test_existing_higher_or_unlimited_soft_limit_is_preserved(self):
+        import resource
+        for soft in (4096, 65536, resource.RLIM_INFINITY):
+            with self.subTest(soft=soft), \
+                    mock.patch.object(resource, 'getrlimit', return_value=(soft, resource.RLIM_INFINITY)), \
+                    mock.patch.object(resource, 'setrlimit') as change:
+                prepare_socket_limit(self.fail)
+                change.assert_not_called()
+
+    def test_restricted_desktop_keeps_headroom_for_other_sockets(self):
+        import resource
+        from vpn_bridge import PacketBridge
+        log = mock.Mock()
+        with mock.patch.object(resource, 'getrlimit', return_value=(1024, 4096)), \
+                mock.patch.object(resource, 'setrlimit', side_effect=PermissionError):
+            prepare_socket_limit(log)
+            self.assertEqual(PacketBridge().max_clients, 768)
+        log.assert_called_once()
 
 
 class NativeTests(unittest.TestCase):
@@ -66,6 +99,55 @@ class NativeTests(unittest.TestCase):
         self.start({**self.fixture.passwords(), key: 'wrong-test-password'})
         self.wait('error')
         self.assertEqual(self.fixture.auth_attempts, [1, 1, 1, 0])
+
+    def test_disconnect_with_active_and_unfinished_proxy_clients(self):
+        self.start()
+        self.wait('connected')
+        port = self.settings.socks_port
+        with socks_connect(port, '127.0.0.1', self.fixture.http.server_port) as active, \
+                socket.create_connection(('127.0.0.1', port), timeout=3) as idle:
+            # Keep one HTTP stream open and another client between SOCKS steps.
+            active.sendall(b'GET / HTTP/1.1\r\n')
+            idle.sendall(b'\x05\x01\x00')
+            self.assertEqual(idle.recv(2), b'\x05\x00')
+            self.controller.stop()
+            self.controller.join(5)
+            self.assertFalse(self.controller.is_alive(), self.states)
+            self.assertEqual(self.states[-1][0], 'disconnected')
+            self.assertTrue(port_available(port))
+            self.assertFalse(self.controller.connections)
+            self.assertFalse(self.controller.passwords)
+
+    def test_cleanup_error_finishes_controller_and_releases_ui(self):
+        finished = threading.Event()
+        self.start()
+        self.wait('connected')
+        self.controller.on_finished = finished.set
+        self.controller.vpn = mock.Mock(
+            bridge=mock.Mock(detach=mock.AsyncMock()),
+            close=mock.AsyncMock(side_effect=OSError('helper error')))
+        self.controller.stop()
+        self.controller.join(5)
+        self.assertFalse(self.controller.is_alive())
+        self.assertTrue(finished.is_set())
+        self.assertEqual(self.states[-1][0], 'error')
+        self.assertIn('cleanup', self.states[-1][1])
+        self.assertFalse(self.controller.passwords)
+
+    def test_initial_timeout_does_not_loop_or_start_device_routing(self):
+        settings = dataclasses.replace(self.fixture.settings(), device_vpn=True)
+        self.controller = NativeTunnelController(settings, self.fixture.passwords(),
+            lambda *value: self.states.append(value), self.logs.append, data_dir=self.directory)
+        with mock.patch('asyncssh.connect', new=mock.AsyncMock(side_effect=asyncio.TimeoutError)) as dial, \
+                mock.patch('device_vpn.DeviceVPN') as vpn:
+            self.controller.start()
+            self.controller.join(3)
+            self.assertFalse(self.controller.is_alive())
+            dial.assert_awaited_once()
+            vpn.assert_not_called()
+        self.assertEqual([s for s, _ in self.states], ['connecting', 'error'])
+        self.assertIn('timed out', self.states[-1][1])
+        self.assertFalse(self.controller.passwords)
 
     def test_intermediate_connection_loss_reconnects_whole_route(self):
         self.start();self.wait('connected')

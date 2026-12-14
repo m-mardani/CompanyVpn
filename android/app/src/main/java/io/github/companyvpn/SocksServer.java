@@ -44,13 +44,22 @@ public final class SocksServer implements AutoCloseable {
                 reply(out,0);connected=true;socket.setSoTimeout(0);udp.associate(socket,in);return;
             }
             if(command!=1){reply(out,7);return;}
-            channel=(ChannelDirectTCPIP)session.openChannel("direct-tcpip");channels.add(channel);channel.setHost(host);channel.setPort(port);
-            channel.setOrgIPAddress("127.0.0.1");channel.setOrgPort(socket.getPort());
-            // Delay remote data until after the SOCKS success reply, including servers that send a banner immediately.
-            GateOutput gate=new GateOutput(socket);channel.setOutputStream(gate,false);
-            // No input stream is registered on DirectTCPIP: connect() waits for channel-open.
-            // Pump input explicitly so client half-close does not discard the remote response.
-            channel.connect(20000);
+            String target=type==3&&udp!=null?udp.tcpTarget(host):host;
+            GateOutput gate;
+            while(true){
+                channel=(ChannelDirectTCPIP)session.openChannel("direct-tcpip");channels.add(channel);channel.setHost(target);channel.setPort(port);
+                channel.setOrgIPAddress("127.0.0.1");channel.setOrgPort(socket.getPort());
+                // Delay early banners until after the SOCKS success reply.
+                gate=new GateOutput(socket);channel.setOutputStream(gate,false);
+                try {
+                    channel.connect(target.equals(host)?15000:5000);
+                    break;
+                } catch(JSchException e) {
+                    if(closed||target.equals(host))throw e;
+                    // A hostname-only SSH forwarding rule may reject numeric destinations.
+                    channels.remove(channel);channel.disconnect();target=host;
+                }
+            }
             reply(out,0);connected=true;gate.open();socket.setSoTimeout(0);
             OutputStream remote=channel.getOutputStream();byte[] buffer=new byte[32768];int length;
             while(!closed&&(length=in.read(buffer))!=-1) {remote.write(buffer,0,length);remote.flush();}

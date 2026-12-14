@@ -19,14 +19,16 @@ Desktop builds include Python and Qt. The current release has no Windows commerc
 
 ## Android
 
-The Android job builds the pinned HEV engine and its pinned submodules for ARM64, ARMv7 and x86_64, compiles the APK, runs protocol unit tests and lint, then runs an Android emulator against a disposable four-hop SSH route. Device tests must pass for TCP by IP, mapped DNS, UDP echo, disabled UDP, disconnection and incorrect-password handling. The emulator wrapper preserves logs before stopping the emulator; it retries only transient dependency download failures.
+The Android job builds the pinned HEV engine and its pinned submodules for ARM64, ARMv7 and x86_64, compiles the APK, runs protocol unit tests and lint, then runs an Android emulator against a disposable four-hop SSH route. Device tests must pass for TCP by IP, mapped DNS, UDP echo, disabled UDP and disconnection. Both a rejected password and a server disconnect for excessive authentication failures must stop automatic retries. The emulator wrapper preserves logs before stopping the emulator and retries only transient dependency download failures.
+
+The disposable relay fixture supplies an IPv6-first hostname with a reachable IPv4 destination. Verify that TCP forwarding for this hostname succeeds alongside the regular private-name and UDP checks.
 
 The release artifact is deliberately **unsigned**. Signing keys never enter CI, Git or a public artifact. Keep the maintainer's Android keystore and its password in private, backed-up storage outside the checkout. Losing that key prevents compatible in-place updates to already installed APKs.
 
 Check alignment before signing with Android build-tools 35 or newer:
 
 ```bash
-zipalign -c -P 16 -v 4 CompanyConnect-0.3.0-android-unsigned.apk
+zipalign -c -P 16 -v 4 CompanyConnect-0.4.0-android-unsigned.apk
 ```
 
 Set `APK_KEYSTORE` to your private keystore path. Read the password without echoing it:
@@ -36,10 +38,10 @@ read -rsp 'Keystore password: ' APK_STOREPASS
 export APK_STOREPASS
 apksigner sign --ks "$APK_KEYSTORE" --ks-pass env:APK_STOREPASS \
   --v4-signing-enabled false \
-  --out CompanyConnect-0.3.0-android.apk \
-  CompanyConnect-0.3.0-android-unsigned.apk
+  --out CompanyConnect-0.4.0-android.apk \
+  CompanyConnect-0.4.0-android-unsigned.apk
 unset APK_STOREPASS
-apksigner verify --verbose --print-certs CompanyConnect-0.3.0-android.apk
+apksigner verify --verbose --print-certs CompanyConnect-0.4.0-android.apk
 ```
 
 Verify the certificate fingerprint against the previous release before distributing updates. Inspect every native library for 16 KB ELF and APK entry alignment. No unsigned APK, debug APK, deployment credentials, signing key or password file belongs in the published release.

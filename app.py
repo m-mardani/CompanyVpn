@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Company Connect: local SSH routes and an English desktop workspace."""
 import datetime
+import asyncio
+import concurrent.futures
 import os
 from pathlib import Path
 import signal
@@ -13,63 +15,109 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--vpn-helper"]:
     raise SystemExit(helper(*sys.argv[2:]))
 
 from PySide6 import QtCore, QtGui, QtWidgets as W
+from core import ProfileCatalog, settings_path
 from single_instance import SingleInstance, InstanceUnavailable, show_existing_window
 from core import APP_DIR, Endpoint, Settings, SecretVault, TunnelController, browser_command, load_settings, save_settings
+import wireguard
 
 STYLE = """
-QWidget { font-family: 'Inter', 'Noto Sans', 'DejaVu Sans'; font-size: 13px; color: #302d3f; }
-QMainWindow, QWidget#workspace { background: #f5f2ee; }
-QFrame#sidebar { background: #272435; border: none; }
-QFrame#sidebar QLabel { color: #d7d0e4; background: transparent; }
+QWidget { font-family: 'Inter', 'Noto Sans', 'DejaVu Sans'; font-size: 14px; }
+QMainWindow, QDialog, QWidget#workspace { background: #141824; }
+QFrame#sidebar { background: #101320; border: none; }
 QLabel#brand { font-size: 25px; font-weight: 700; color: #ffffff; }
-QLabel#sidebarKicker { color: #bcaee3; font-size: 10px; font-weight: 600; letter-spacing: 2px; }
-QLabel#sidebarNote { color: #a9a0bb; font-size: 12px; line-height: 1.6; }
-QLabel#sidebarSummary { color: #f7f3ff; font-size: 13px; }
-QLabel#eyebrow { color: #867c91; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
-QLabel#pageTitle { font-size: 27px; font-weight: 700; color: #302b3e; }
-QLabel#muted { color: #827a88; }
+QLabel#sidebarKicker, QLabel#eyebrow { color: #c1b4ff; font-size: 11px; font-weight: 600; letter-spacing: 2px; }
+QLabel#sidebarNote { color: #b6bfd3; font-size: 13px; }
+QLabel#sidebarSummary { color: #f7f3ff; }
+QLabel#pageTitle { font-size: 27px; font-weight: 700; }
+QLabel#muted, QLabel#serverRole { color: #bdc7dc; font-size: 13px; }
 QLabel#sectionTitle { font-size: 19px; font-weight: 600; }
-QLabel#fieldLabel { color: #80768a; font-size: 10px; font-weight: 600; letter-spacing: 1px; }
-QLabel#serverRole { color: #94879f; font-size: 11px; }
-QLabel#stepNumber { background: #f0ebfb; color: #795bb5; border-radius: 10px; font-weight: 700; font-size: 13px; }
-QFrame#hero { background: #3a304a; border: none; border-radius: 18px; }
-QFrame#hero QLabel { color: #e4ddee; background: transparent; }
+QLabel#fieldLabel { color: #d2daee; font-size: 12px; font-weight: 600; letter-spacing: 1px; }
+QLabel#stepNumber { background: #3e365e; color: #e3daff; border-radius: 10px; font-weight: 700; }
+QFrame#hero { background: #302b49; border: 1px solid #51486e; border-radius: 16px; }
 QLabel#heroTitle { color: #ffffff; font-size: 26px; font-weight: 600; }
-QLabel#heroBadge { color: #cbbbf1; font-size: 11px; font-weight: 600; }
-QLabel#heroDetail { color: #c4b8d3; }
-QLabel#routePreview { color: #a696b9; font-size: 11px; }
-QFrame#serverCard, QFrame#surface { background: #ffffff; border: 1px solid #e6e0e8; border-radius: 14px; }
-QLineEdit, QSpinBox { background: #fbfafc; border: 1px solid #e5dfeb; border-radius: 7px; padding: 8px 10px; selection-background-color: #bda9ec; }
-QLineEdit:focus, QSpinBox:focus { border-color: #a188ce; background: #ffffff; }
-QLineEdit:disabled, QSpinBox:disabled { color: #9c93a4; background: #f5f3f7; }
-QLineEdit#serverName { border: 1px solid transparent; background: transparent; font-size: 15px; font-weight: 600; padding: 3px 0px; }
-QLineEdit#serverName:focus { border-color: #c9b9e5; padding: 3px 5px; }
-QPushButton { background: #ffffff; border: 1px solid #dfd6e8; border-radius: 8px; padding: 10px 17px; font-weight: 600; }
-QPushButton:hover { background: #f4effb; border-color: #bfaadf; }
-QPushButton:disabled { color: #b6adbf; background: #f3f0f6; border-color: #e8e2ed; }
-QPushButton#primary { background: #7958b7; color: #ffffff; border: none; }
-QPushButton#primary:hover { background: #68479f; }
-QPushButton#primary:disabled { background: #c5b7d9; color: #ffffff; }
-QPushButton#toggle { background: #d6c4f5; color: #332342; border: none; padding: 15px 29px; font-size: 14px; min-width: 130px; }
-QPushButton#toggle:hover { background: #e3d6fc; }
-QPushButton#toggle:checked { background: #e9b5a4; color: #51332e; }
-QPushButton#toggle:disabled { color: #8d7e9b; background: #beb1ce; }
-QPushButton#navigation { text-align: left; color: #bdb3ce; background: transparent; border: none; border-radius: 9px; padding: 13px 15px; font-weight: 500; }
-QPushButton#navigation:hover { background: #342f44; color: #ffffff; }
-QPushButton#navigation:checked { background: #494057; color: #f2eafb; }
-QToolButton { border: 1px solid #e5dfea; border-radius: 6px; background: #fcfbfd; padding: 5px 9px; color: #8c799e; }
-QToolButton:hover { background: #f0e9fa; color: #72539b; }
-QToolButton:disabled { color: #d5cedb; border-color: #eeeaf2; }
-QToolButton#remove:hover { color: #b86654; background: #fff1ec; border-color: #edccbf; }
-QCheckBox { spacing: 9px; padding: 5px 0px; color: #62576f; }
-QCheckBox::indicator { width: 17px; height: 17px; }
-QScrollArea, QWidget#routeContainer { border: none; background: transparent; }
-QScrollBar:vertical { width: 8px; background: transparent; margin: 0px; }
-QScrollBar::handle:vertical { background: #d9cfdf; border-radius: 4px; min-height: 30px; }
+QLabel#heroBadge { color: #d1c4ff; font-size: 12px; font-weight: 600; }
+QLabel#heroDetail { color: #eeeaff; }
+QLabel#routePreview { color: #d0c9ea; font-size: 13px; }
+QFrame#serverCard, QFrame#surface { background: #202636; border: 1px solid #3c465e; border-radius: 14px; }
+QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
+    background: #0f1420; color: #f8faff; border: 1px solid #7c89a5; border-radius: 7px;
+    padding: 7px 10px; selection-background-color: #c4b5fd; selection-color: #15102a;
+}
+QLineEdit, QPlainTextEdit { placeholder-text-color: #aab6cf; }
+QLineEdit#serverName { font-size: 15px; font-weight: 600; padding: 4px 9px; }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
+    border: 2px solid #bdaaff; padding: 6px 9px; background: #161b30;
+}
+QLineEdit#serverName:focus { padding: 3px 8px; }
+QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {
+    background: #242c3e; color: #c3cde0; border-color: #596781;
+}
+QSpinBox::up-button, QSpinBox::down-button { width: 24px; }
+QSpinBox QLineEdit { background: transparent; border: none; padding: 0px; }
+QComboBox { combobox-popup: 0; padding: 8px 12px; min-width: 140px; }
+QComboBox:focus { padding: 7px 11px; }
+QComboBox#profilePicker { min-width: 0px; font-weight: 600; }
+QToolButton#profileAction { font-size: 13px; padding: 6px 7px; }
+QMenu { background: #202636; border: 1px solid #65728e; padding: 4px; }
+QMenu::item { padding: 8px 14px; }
+QMenu::item:selected { background: #413962; }
+QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 32px; border: none; }
+QComboBox::down-arrow { image: url(companyicons:chevron-down.svg); width: 14px; height: 9px; }
+QComboBox QAbstractItemView { background: #202636; color: #f8faff; selection-background-color: #c4b5fd; selection-color: #15102a; }
+QComboBox QAbstractItemView::item { padding: 6px 12px; }
+QPlainTextEdit { font-family: 'DejaVu Sans Mono'; font-size: 13px; }
+QPushButton, QToolButton { background: #2a3246; color: #f3f6ff; border: 1px solid #65728e; border-radius: 8px; padding: 9px 14px; font-weight: 600; }
+QPushButton:hover, QToolButton:hover, QToolButton:checked { background: #40395e; border-color: #bdaaff; }
+QPushButton:focus, QToolButton:focus { border-color: #d3c6ff; }
+QPushButton:disabled, QToolButton:disabled { color: #aeb9d0; background: #262d3e; border-color: #46516a; }
+QPushButton#primary, QPushButton#toggle { background: #c4b5fd; color: #1c1533; border: 1px solid transparent; }
+QPushButton#primary:hover, QPushButton#toggle:hover { background: #ded4ff; }
+QPushButton#toggle { padding: 14px 28px; min-width: 130px; }
+QPushButton#toggle:checked { background: #ffc4b4; color: #442118; }
+QPushButton#primary:disabled, QPushButton#toggle:disabled { color: #d8d6ea; background: #48445f; }
+QPushButton#navigation { text-align: left; color: #c6cee1; background: transparent; border: none; border-radius: 9px; padding: 13px 15px; font-weight: 500; }
+QPushButton#navigation:hover { background: #2a3044; color: #ffffff; }
+QPushButton#navigation:checked { background: #413962; color: #f5f1ff; }
+QToolButton { padding: 6px 9px; }
+QToolButton#remove:hover { color: #ffdad4; background: #593236; border-color: #ffa895; }
+QCheckBox { spacing: 8px; padding: 4px 0px; }
+QCheckBox::indicator { width: 18px; height: 18px; }
+QCheckBox::indicator:unchecked { background: #0f1420; border: 1px solid #9daaca; border-radius: 4px; }
+QCheckBox::indicator:unchecked:hover { border-color: #d3c6ff; }
+QScrollArea, QWidget#routeContainer, QWidget#settingsContainer { border: none; background: transparent; }
+QScrollBar:vertical { width: 9px; background: transparent; margin: 0px; }
+QScrollBar::handle:vertical { background: #7483a1; border-radius: 4px; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
-QPlainTextEdit { background: #fffefd; border: 1px solid #e3dce8; border-radius: 12px; color: #706078; padding: 14px; font-family: 'DejaVu Sans Mono'; font-size: 11px; }
-QMessageBox { background: #f5f2ee; }
+QToolTip { background: #2a3246; color: #ffffff; border: 1px solid #7c89a5; padding: 5px; }
 """
+
+
+def configure_theme(application):
+    """Keep native Qt controls and styled fields on the same dark palette."""
+    QtCore.QDir.setSearchPaths("companyicons", [str(APP_DIR)])
+    application.setStyle("Fusion")
+    palette = QtGui.QPalette()
+    role = QtGui.QPalette.ColorRole
+    for color, roles in (
+        ("#141824", (role.Window,)),
+        ("#0f1420", (role.Base,)),
+        ("#202636", (role.AlternateBase,)),
+        ("#2a3246", (role.Button, role.ToolTipBase)),
+        ("#f8faff", (role.WindowText, role.ButtonText, role.Text, role.ToolTipText)),
+        ("#aab6cf", (role.PlaceholderText,)),
+        ("#c4b5fd", (role.Highlight, role.Link)),
+        ("#15102a", (role.HighlightedText,)),
+    ):
+        for item in roles:
+            palette.setColor(item, QtGui.QColor(color))
+    for item in (role.WindowText, role.ButtonText, role.Text):
+        palette.setColor(QtGui.QPalette.ColorGroup.Disabled, item, QtGui.QColor("#c3cde0"))
+    application.setPalette(palette)
+    application.setStyleSheet(STYLE)
+
+
+def profile_vault(settings):
+    return SecretVault() if settings.profile_id == "default" else SecretVault(settings.profile_id)
 
 
 def label(text, name=None, wrap=False):
@@ -91,6 +139,7 @@ def tool(text, tip):
 
 
 class Signals(QtCore.QObject):
+    review = QtCore.Signal(str, str, object)
     state = QtCore.Signal(str, str)
     log = QtCore.Signal(str)
     finished = QtCore.Signal()
@@ -121,7 +170,7 @@ class ServerCard(W.QFrame):
         self.number.setFixedSize(38, 38)
         header.addWidget(self.number)
         heading = W.QVBoxLayout()
-        heading.setSpacing(0)
+        heading.setSpacing(3)
         self.name = W.QLineEdit(server.name)
         self.name.setObjectName("serverName")
         self.name.setPlaceholderText("Server name")
@@ -152,6 +201,7 @@ class ServerCard(W.QFrame):
         self.port.setRange(1, 65535)
         self.port.setValue(server.port)
         self.port.setButtonSymbols(W.QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.port.setMinimumWidth(86)
         self.port.setMaximumWidth(110)
         self.port.setAccessibleName("SSH port")
         self.user = W.QLineEdit(server.user)
@@ -213,7 +263,7 @@ class ServerCard(W.QFrame):
 
 
 class MainWindow(W.QMainWindow):
-    def __init__(self, resume=False):
+    def __init__(self, resume=False, catalog=None):
         super().__init__()
         self.setWindowTitle("Company Connect")
         self.setWindowIcon(QtGui.QIcon(str(APP_DIR / "icon.svg")))
@@ -225,6 +275,8 @@ class MainWindow(W.QMainWindow):
         self.signals.log.connect(self.log)
         self.signals.finished.connect(self.on_finished)
         self.signals.result.connect(self.job_result)
+        self.signals.review.connect(self.review_wireguard)
+        self.supports_wg = wireguard.ubuntu()
         self.jobs, self.job_number = {}, 0
         self.controller = None
         self.pending_connect = False
@@ -240,18 +292,32 @@ class MainWindow(W.QMainWindow):
         self.session_passwords = {}
         self.server_cards = []
         self.resume = resume
+        self.dirty = False
+        self.catalog = catalog or ProfileCatalog()
+        self.catalog_error = False
+        if catalog is None:
+            try:
+                self.catalog = ProfileCatalog.load()
+            except (OSError, ValueError, TypeError):
+                self.catalog_error = True
         try:
-            settings = load_settings()
+            settings = Settings() if self.catalog_error else load_settings(profile_id=self.catalog.active)
             config_error = None
         except Exception:
-            settings, config_error = Settings(), "Saved settings could not be read. Defaults are shown."
+            settings, config_error = Settings(profile_id=self.catalog.active), "Saved settings could not be read. Defaults are shown."
         self.initial_settings = settings
+        self.wg_credentials_deferred = settings.transport == "wireguard" and settings.remember_passwords
         self.build_ui(settings)
         self.render_status()
+        if self.catalog_error:
+            self.loading = False
+            self.on_state("error", "Could not read the profile list. Check local storage and reopen the app.")
+            return
         if config_error:
             self.log(config_error)
-        self.log("Settings and passwords stay on this computer. No remote installation is needed.")
-        self.run_job(lambda: SecretVault().load(settings) if settings.remember_passwords else {},
+        self.log("SSH and imported profiles need no server installation.")
+        self.run_job(lambda: profile_vault(settings).load(settings) if settings.remember_passwords
+                     and settings.transport == "ssh" else {},
                      self.credentials_loaded, self.credentials_failed)
 
     def build_ui(self, settings):
@@ -270,12 +336,36 @@ class MainWindow(W.QMainWindow):
         logo.setPixmap(QtGui.QPixmap(str(APP_DIR / "icon.svg")).scaled(48, 48, QtCore.Qt.AspectRatioMode.KeepAspectRatio, QtCore.Qt.TransformationMode.SmoothTransformation))
         side.addWidget(logo)
         side.addWidget(label("Company\nConnect", "brand"))
-        side.addWidget(label("PRIVATE WORKSPACE", "sidebarKicker"))
-        side.addSpacing(24)
+        side.addWidget(label("CONNECTION PROFILE", "sidebarKicker"))
+        self.profile_controls = W.QWidget()
+        profile_box = W.QVBoxLayout(self.profile_controls)
+        profile_box.setContentsMargins(0, 0, 0, 0)
+        profile_box.setSpacing(8)
+        self.profile_picker = W.QComboBox()
+        self.profile_picker.setObjectName("profilePicker")
+        self.profile_picker.setAccessibleName("Connection profile")
+        self.profile_picker.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Fixed)
+        self.refresh_profiles()
+        self.profile_picker.activated.connect(self.select_profile)
+        profile_box.addWidget(self.profile_picker)
+        actions = W.QHBoxLayout()
+        self.new_profile = tool("+ New", "Create a blank connection profile")
+        self.new_profile.clicked.connect(self.create_profile)
+        self.manage_profile = tool("Manage", "Rename or delete this profile")
+        menu = W.QMenu(self.manage_profile)
+        menu.addAction("Rename profile…", self.rename_profile)
+        menu.addAction("Delete profile…", self.delete_profile)
+        self.manage_profile.setMenu(menu)
+        self.manage_profile.setPopupMode(W.QToolButton.ToolButtonPopupMode.InstantPopup)
+        for action in (self.new_profile, self.manage_profile):
+            action.setObjectName("profileAction")
+            actions.addWidget(action)
+        profile_box.addLayout(actions)
+        side.addWidget(self.profile_controls)
         self.navigation = []
         group = W.QButtonGroup(self)
         group.setExclusive(True)
-        for index, text in enumerate(("Connection route", "Sites & settings", "Activity")):
+        for index, text in enumerate(("Connection route", "Sites && settings", "Activity")):
             button = W.QPushButton(text)
             button.setObjectName("navigation")
             button.setCheckable(True)
@@ -287,13 +377,13 @@ class MainWindow(W.QMainWindow):
         side.addStretch()
         self.sidebar_summary = label("", "sidebarSummary", True)
         side.addWidget(self.sidebar_summary)
-        side.addWidget(label("Your passwords stay in this computer's keyring.", "sidebarNote", True))
+        side.addWidget(label("Your passwords stay on this computer.", "sidebarNote", True))
         layout.addWidget(sidebar)
         workspace = W.QWidget()
         workspace.setObjectName("workspace")
         main = W.QVBoxLayout(workspace)
-        main.setContentsMargins(28, 27, 28, 22)
-        main.setSpacing(20)
+        main.setContentsMargins(28, 20, 28, 18)
+        main.setSpacing(16)
         header = W.QHBoxLayout()
         heading = W.QVBoxLayout()
         heading.setSpacing(6)
@@ -346,6 +436,126 @@ class MainWindow(W.QMainWindow):
         layout.addWidget(workspace, 1)
         self.update_route()
 
+    def refresh_profiles(self):
+        picker = self.profile_picker
+        picker.clear()
+        for key, name in self.catalog.names.items():
+            picker.addItem(name, key)
+            picker.setItemData(picker.count() - 1, name, QtCore.Qt.ItemDataRole.ToolTipRole)
+        picker.setCurrentIndex(picker.findData(self.catalog.active))
+        picker.setToolTip(picker.currentText())
+
+    def confirm_switch(self):
+        if not self.dirty:
+            return True
+        return W.QMessageBox.question(
+            self, "Unsaved profile", "Discard unsaved changes to this profile?",
+            W.QMessageBox.StandardButton.Discard | W.QMessageBox.StandardButton.Cancel,
+            W.QMessageBox.StandardButton.Cancel) == W.QMessageBox.StandardButton.Discard
+
+    def select_profile(self, index):
+        key = self.profile_picker.itemData(index)
+        self.refresh_profiles()
+        if key and key != self.catalog.active and self.confirm_switch():
+            self.change_profile(self.catalog.select(key))
+
+    def create_profile(self):
+        name, ok = W.QInputDialog.getText(self, "New profile", "Profile name")
+        if ok:
+            try:
+                catalog = self.catalog.create(name)
+                if self.confirm_switch():
+                    self.change_profile(catalog)
+            except ValueError as error:
+                self.show_error(str(error))
+
+    def rename_profile(self):
+        name, ok = W.QInputDialog.getText(self, "Rename profile", "Profile name",
+                                         text=self.catalog.names[self.catalog.active])
+        if ok:
+            try:
+                catalog = self.catalog.rename(name)
+                catalog.save()
+                self.catalog = catalog
+                self.refresh_profiles()
+            except (OSError, ValueError) as error:
+                self.show_error(str(error))
+
+    def delete_profile(self):
+        if W.QMessageBox.question(
+                self, "Delete profile", "Delete this profile, its unsaved changes and saved credentials on this device?",
+                W.QMessageBox.StandardButton.Yes | W.QMessageBox.StandardButton.Cancel,
+                W.QMessageBox.StandardButton.Cancel) == W.QMessageBox.StandardButton.Yes:
+            self.change_profile(self.catalog.remove_current(), delete=True)
+
+    def change_profile(self, catalog, delete=False):
+        if not self.profile_controls.isEnabled() or self.controller or self.jobs:
+            return
+        previous = self.catalog.active
+        self.loading = True
+        self.render_status()
+
+        def change():
+            settings = load_settings(profile_id=catalog.active)
+            catalog.save()
+            if delete:
+                try:
+                    if self.supports_wg:
+                        wireguard.forget_profile(previous)
+                    SecretVault(previous).clear()
+                    settings_path(previous).unlink(missing_ok=True)
+                except Exception:
+                    self.catalog.save()
+                    raise
+            return settings
+
+        def loaded(settings):
+            self.catalog = catalog
+            self.refresh_profiles()
+            self.initial_settings = settings
+            self.active_settings = None
+            self.resume = self.dirty = False
+            self.session_passwords.clear()
+            self.wg_credentials_deferred = settings.transport == "wireguard" and settings.remember_passwords
+            for card in self.server_cards:
+                card.password.clear()
+                self.route_layout.removeWidget(card)
+                card.hide()
+                card.deleteLater()
+            self.server_cards.clear()
+            for server in settings.servers:
+                self.insert_server(server)
+            fields = [(self.device_vpn, settings.device_vpn), (self.relay_udp, settings.relay_udp),
+                      (self.remember, settings.remember_passwords), (self.reconnect, settings.reconnect),
+                      (self.auto_browser, settings.auto_browser)]
+            if self.supports_wg:
+                fields.append((self.wg_kill, settings.wg_kill))
+                with QtCore.QSignalBlocker(self.transport):
+                    self.transport.setCurrentIndex(int(settings.transport == "wireguard"))
+            for field, value in fields:
+                with QtCore.QSignalBlocker(field):
+                    field.setChecked(value)
+            with QtCore.QSignalBlocker(self.port):
+                self.port.setValue(settings.socks_port)
+            self.keycloak.setText(settings.keycloak_url)
+            self.swagger.setText(settings.swagger_url)
+            self.route_scroll.verticalScrollBar().setValue(0)
+            self.saved_status.setText("Profile selected")
+            self.log_view.clear()
+            self.update_route()
+            self.on_state("disconnected", "Check your route and choose Connect.")
+            if settings.remember_passwords and settings.transport == "ssh" and settings_path(settings.profile_id).exists():
+                self.run_job(lambda: profile_vault(settings).load(settings), self.credentials_loaded, self.credentials_failed)
+            else:
+                self.credentials_loaded({})
+
+        def failed(error):
+            self.loading = False
+            self.render_status()
+            self.show_error("Could not change profiles. Check local storage and keyring access.")
+
+        self.run_job(change, loaded, failed)
+
     def build_route_page(self, settings):
         page = W.QWidget()
         box = W.QVBoxLayout(page)
@@ -356,11 +566,37 @@ class MainWindow(W.QMainWindow):
         titles.addWidget(label("Connection route", "sectionTitle"))
         titles.addWidget(label("Servers are reached in order, from top to bottom.", "muted"))
         heading.addLayout(titles, 1)
+        if self.supports_wg:
+            self.transport = W.QComboBox()
+            self.transport.setAccessibleName("Connection type")
+            self.transport.setSizePolicy(W.QSizePolicy.Policy.Fixed, W.QSizePolicy.Policy.Fixed)
+            self.transport.addItems(["SSH", "WireGuard"])
+            self.transport.setCurrentIndex(int(settings.transport == "wireguard"))
+            self.transport.currentIndexChanged.connect(self.preferences_changed)
+            heading.addWidget(self.transport)
         self.add_button = W.QPushButton("+  Add server")
         self.add_button.clicked.connect(self.add_server)
         heading.addWidget(self.add_button)
         box.addLayout(heading)
+        if self.supports_wg:
+            self.wg_controls = W.QWidget()
+            actions = W.QHBoxLayout(self.wg_controls)
+            actions.setContentsMargins(0, 0, 0, 0)
+            self.install_wg = W.QPushButton("Install WireGuard on server")
+            self.install_wg.clicked.connect(self.install_wireguard)
+            self.import_wg = W.QPushButton("Import WireGuard")
+            self.import_wg.clicked.connect(self.import_wireguard)
+            self.restore_wg = W.QPushButton("Restore networking")
+            self.restore_wg.clicked.connect(self.restore_wireguard)
+            for widget in (self.install_wg, self.import_wg, self.restore_wg):
+                actions.addWidget(widget)
+            box.addWidget(self.wg_controls)
         modes = W.QHBoxLayout()
+        if self.supports_wg:
+            self.wg_kill = W.QCheckBox("Keep kill switch after interruption")
+            self.wg_kill.setChecked(settings.wg_kill)
+            self.wg_kill.toggled.connect(self.mark_dirty)
+            modes.addWidget(self.wg_kill)
         self.device_vpn = W.QCheckBox("Device VPN")
         self.device_vpn.setChecked(settings.device_vpn)
         self.relay_udp = W.QCheckBox("Relay UDP")
@@ -397,10 +633,14 @@ class MainWindow(W.QMainWindow):
         return frame, box
 
     def build_settings_page(self, settings):
-        page = W.QWidget()
-        box = W.QVBoxLayout(page)
-        box.setContentsMargins(0, 0, 0, 0)
+        page = W.QScrollArea()
+        page.setWidgetResizable(True)
+        container = W.QWidget()
+        container.setObjectName("settingsContainer")
+        box = W.QVBoxLayout(container)
+        box.setContentsMargins(0, 0, 9, 0)
         box.setSpacing(15)
+        page.setWidget(container)
         self.settings_surface, sites = self.surface("Company sites", "Open internal tools in your dedicated company browser.")
         self.keycloak = W.QLineEdit(settings.keycloak_url)
         self.swagger = W.QLineEdit(settings.swagger_url)
@@ -420,7 +660,7 @@ class MainWindow(W.QMainWindow):
         self.swagger_button.clicked.connect(lambda: self.open_browser(self.active_settings.swagger_url))
         box.addWidget(self.settings_surface)
         self.preferences_surface, preferences = self.surface("Connection preferences", "Your route and credentials are managed locally.")
-        self.remember = W.QCheckBox("Remember server passwords in the system keyring")
+        self.remember = W.QCheckBox("Remember server passwords in secure storage")
         self.remember.setChecked(settings.remember_passwords)
         self.reconnect = W.QCheckBox("Reconnect automatically if the connection drops")
         self.reconnect.setChecked(settings.reconnect)
@@ -434,6 +674,7 @@ class MainWindow(W.QMainWindow):
         self.port = PortInput()
         self.port.setRange(1024, 65535)
         self.port.setValue(settings.socks_port)
+        self.port.setMinimumWidth(86)
         self.port.setMaximumWidth(110)
         self.port.setButtonSymbols(W.QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.port.setMinimumHeight(36)
@@ -505,6 +746,16 @@ class MainWindow(W.QMainWindow):
     def preferences_changed(self):
         self.update_route()
         self.mark_dirty()
+        if self.wg_credentials_deferred and not self.using_wireguard():
+            self.wg_credentials_deferred = False
+            self.loading = True
+            self.resume = False
+            self.render_status()
+            settings = self.collect()
+            self.run_job(lambda: profile_vault(settings).load(settings), self.credentials_loaded, self.credentials_failed)
+
+    def using_wireguard(self):
+        return self.supports_wg and self.transport.currentIndex() == 1
 
     def update_route(self):
         count = len(self.server_cards)
@@ -515,6 +766,17 @@ class MainWindow(W.QMainWindow):
         if count > 4:
             names = [*names[:2], f"+{count - 3} more", names[-1]]
         vpn = self.device_vpn.isChecked()
+        if self.supports_wg:
+            native = self.using_wireguard()
+            self.wg_kill.setVisible(native)
+            self.device_vpn.setVisible(not native)
+            self.relay_udp.setVisible(not native)
+            if native:
+                self.mode_badge.setText("NATIVE WIREGUARD")
+                self.mode_description.setText("SSH fields below are for optional setup only. Connect uses the active WireGuard profile.")
+                self.route_preview.setText("This computer   →   Saved WireGuard peer   →   Internet")
+                self.sidebar_summary.setText("WireGuard · full tunnel\nSSH setup optional")
+                return
         self.mode_badge.setText("DEVICE VPN" if vpn else "PROXY ONLY")
         self.relay_udp.setEnabled(vpn and self.device_vpn.isEnabled())
         self.mode_description.setText(
@@ -526,13 +788,16 @@ class MainWindow(W.QMainWindow):
         self.sidebar_summary.setText(f"{count} server{'s' if count != 1 else ''} in your route\n{mode} · {self.port.value()}")
 
     def mark_dirty(self, *_):
+        self.dirty = True
         self.saved_status.setText("Unsaved changes")
 
     def collect(self):
         return Settings(tuple(card.endpoint() for card in self.server_cards), self.port.value(),
                         self.keycloak.text().strip(), self.swagger.text().strip(), self.reconnect.isChecked(),
                         self.auto_browser.isChecked(), self.remember.isChecked(),
-                        self.device_vpn.isChecked(), self.relay_udp.isChecked())
+                        self.device_vpn.isChecked(), self.relay_udp.isChecked(),
+                        "wireguard" if self.using_wireguard() else "ssh",
+                        self.wg_kill.isChecked() if self.supports_wg else False, self.catalog.active)
 
     def passwords(self):
         return {card.endpoint().credential_key(): card.password.text() for card in self.server_cards if card.password.text()}
@@ -565,8 +830,8 @@ class MainWindow(W.QMainWindow):
         self.loading = False
         self.render_status()
         if passwords:
-            self.log("Saved server passwords loaded from the system keyring.")
-        if self.resume and all(card.password.text() for card in self.server_cards):
+            self.log("Saved server passwords loaded from secure storage.")
+        if self.resume and (self.using_wireguard() or all(card.password.text() for card in self.server_cards)):
             QtCore.QTimer.singleShot(0, self.toggle.click)
 
     def credentials_failed(self, error):
@@ -576,16 +841,24 @@ class MainWindow(W.QMainWindow):
         self.log("The keyring is unavailable. Enter passwords for this session only.")
 
     def set_editable(self, enabled):
+        self.profile_controls.setEnabled(enabled and self.controller is None)
+        if self.supports_wg:
+            self.transport.setEnabled(enabled)
+            self.wg_controls.setEnabled(enabled)
+            self.wg_kill.setEnabled(enabled)
         self.relay_udp.setEnabled(enabled and self.device_vpn.isChecked())
         for widget in (self.device_vpn, self.route_container, self.add_button, self.preferences_surface, self.port, self.keycloak, self.swagger, self.save_button):
             widget.setEnabled(enabled)
 
     def persist(self, settings, passwords, remember):
+        if settings.transport == "wireguard":
+            save_settings(settings)
+            return
         if remember:
-            SecretVault().save(settings, passwords)
+            profile_vault(settings).save(settings, passwords)
         else:
             try:
-                SecretVault().clear()
+                profile_vault(settings).clear()
             except Exception:
                 pass
         save_settings(settings)
@@ -603,6 +876,7 @@ class MainWindow(W.QMainWindow):
         self.render_status()
         def done(_):
             self.saving = False
+            self.dirty = False
             self.render_status()
             self.saved_status.setText("All changes saved")
             self.log("Route and preferences saved on this computer.")
@@ -611,6 +885,128 @@ class MainWindow(W.QMainWindow):
             self.render_status()
             self.show_error("Could not save your changes. Check keyring access.\n" + error)
         self.run_job(lambda: self.persist(settings, passwords, remember), done, failed)
+
+    def wireguard_options(self, install):
+        dialog = W.QDialog(self)
+        dialog.setWindowTitle("WireGuard setup" if install else "Import WireGuard")
+        dialog.setMinimumWidth(500)
+        form = W.QFormLayout(dialog)
+        form.setContentsMargins(20, 20, 20, 20)
+        form.setSpacing(12)
+        form.addRow(label("The client verifies DNS and requests your IPv4 address from https://HOST/ "
+                          "when connecting and every minute. Use a trusted plain-text IP service.", "muted", True))
+        probe, expected = W.QLineEdit(), W.QLineEdit()
+        probe.setPlaceholderText("egress.example.test")
+        form.addRow("Verification hostname", probe)
+        form.addRow("Expected IPv4 (optional)", expected)
+        if install:
+            port = PortInput()
+            port.setRange(1024, 65535)
+            port.setButtonSymbols(W.QAbstractSpinBox.ButtonSymbols.PlusMinus)
+            port.setValue(51820)
+            subnet, dns = W.QLineEdit("10.78.0.0/24"), W.QLineEdit()
+            form.addRow("UDP listen port", port)
+            form.addRow("Private IPv4 subnet", subnet)
+            form.addRow("Tunnel DNS IPv4", dns)
+            form.addRow(label("Next, check this single SSH server without applying changes.", "muted", True))
+        else:
+            form.addRow(label("Import replaces the active profile in the OS keyring. No SSH is used.", "muted", True))
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.StandardButton.Ok | W.QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if not dialog.exec():
+            return None
+        options = dict(probe=probe.text().strip(), expected=expected.text().strip())
+        if install:
+            options.update(port=port.value(), subnet=subnet.text().strip(), dns=dns.text().strip())
+        return options
+
+    def install_wireguard(self):
+        if len(self.server_cards) != 1:
+            self.show_error("Setup requires exactly one SSH server. Multi-hop provisioning is unavailable.")
+            return
+        card = self.server_cards[0]
+        try:
+            card.endpoint().validate()
+            if not card.password.text():
+                raise ValueError("Enter the SSH password for setup.")
+            options = self.wireguard_options(True)
+            if options is None:
+                return
+            setup = wireguard.Setup(card.endpoint(), card.password.text(), **options)
+            setup.validate()
+        except ValueError as error:
+            self.show_error(str(error))
+            return
+        self.transport.setCurrentIndex(1)
+        self.start_wireguard(setup=setup)
+
+    def import_wireguard(self):
+        path, _ = W.QFileDialog.getOpenFileName(self, "Import WireGuard client", "", "WireGuard (*.conf)")
+        if not path:
+            return
+        options = self.wireguard_options(False)
+        if options is None:
+            return
+        self.saving = True
+        self.render_status()
+        def done(_):
+            self.saving = False
+            self.transport.setCurrentIndex(1)
+            self.on_state("disconnected", "Client configuration imported. Choose Connect to verify it.")
+        def failed(error):
+            self.saving = False
+            self.render_status()
+            self.show_error(error)
+        profile_id = self.catalog.active
+        self.run_job(lambda: wireguard.import_profile(path, profile_id=profile_id, **options), done, failed)
+
+    def restore_wireguard(self):
+        if W.QMessageBox.question(self, "Restore networking",
+                "Remove interrupted Company Connect WireGuard routes and release its kill switch?",
+                W.QMessageBox.StandardButton.Yes | W.QMessageBox.StandardButton.No,
+                W.QMessageBox.StandardButton.No) == W.QMessageBox.StandardButton.Yes:
+            self.start_wireguard(cleanup=True)
+
+    async def request_review(self, title, details):
+        decision = concurrent.futures.Future()
+        self.signals.review.emit(title, details, decision)
+        return await asyncio.wrap_future(decision)
+
+    def review_wireguard(self, title, details, decision):
+        if decision.done() or self.closing:
+            return
+        dialog = W.QMessageBox(self)
+        dialog.setWindowTitle(title)
+        dialog.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        dialog.setText(details)
+        approve = dialog.addButton(title, W.QMessageBox.ButtonRole.AcceptRole)
+        cancel = dialog.addButton(W.QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(cancel)
+        timer = QtCore.QTimer(dialog)
+        timer.timeout.connect(lambda: dialog.reject() if decision.done() else None)
+        timer.start(250)
+        dialog.exec()
+        timer.stop()
+        if decision.set_running_or_notify_cancel():
+            decision.set_result(dialog.clickedButton() == approve)
+
+    def start_wireguard(self, **kwargs):
+        settings = self.collect()
+        if not kwargs:
+            try:
+                settings.validate()
+            except ValueError as error:
+                self.toggle.setChecked(False)
+                self.show_error(str(error))
+                return
+        self.auto_opened = False
+        self.active_settings = settings
+        self.on_state("preparing", "Preparing WireGuard…")
+        self.controller = wireguard.Controller(settings, self.signals.state.emit, self.signals.log.emit,
+                                              self.signals.finished.emit, review=self.request_review, **kwargs)
+        self.controller.start()
 
     def toggle_clicked(self, checked):
         self.attempt_number += 1
@@ -623,6 +1019,9 @@ class MainWindow(W.QMainWindow):
             else:
                 self.on_state("disconnected", "Connection is off")
                 self.on_finished()
+            return
+        if self.using_wireguard():
+            self.start_wireguard()
             return
         try:
             settings = self.collect()
@@ -648,6 +1047,7 @@ class MainWindow(W.QMainWindow):
             if not self.pending_connect or attempt != self.attempt_number:
                 return
             self.pending_connect = False
+            self.dirty = False
             self.saved_status.setText("All changes saved")
             self.controller = TunnelController(settings, passwords, self.signals.state.emit,
                                                self.signals.log.emit, self.signals.finished.emit)
@@ -683,11 +1083,11 @@ class MainWindow(W.QMainWindow):
                             "connecting": "CONNECTING", "reconnecting": "RECONNECTING", "stopping": "DISCONNECTING"}.get(state, "DISCONNECTED"))
         self.badge.setStyleSheet("color: #c2e4cf;" if connected else "color: #f0b7a4;" if state == "error" else "")
         self.toggle.setChecked(active)
-        self.toggle.setEnabled(not self.loading and not self.saving and state != "stopping")
+        self.toggle.setEnabled(not self.catalog_error and not self.loading and not self.saving and state != "stopping")
         self.toggle.setText("Disconnect" if connected else "Disconnecting…" if state == "stopping" else "Cancel" if active else "Connect")
         self.keycloak_button.setEnabled(connected and bool(self.active_settings.keycloak_url.strip()))
         self.swagger_button.setEnabled(connected and bool(self.active_settings.swagger_url.strip()))
-        self.set_editable(not active and not self.loading and not self.saving)
+        self.set_editable(not self.catalog_error and not active and not self.loading and not self.saving)
 
     def on_finished(self):
         self.controller = None
@@ -749,8 +1149,7 @@ def main():
     app.setDesktopFileName("company-connect")
     app.setOrganizationName("Local Tools")
     app.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
-    app.setStyle("Fusion")
-    app.setStyleSheet(STYLE)
+    configure_theme(app)
     from version import VERSION
     app.setApplicationVersion(VERSION)
     if "--smoke-test" in sys.argv:

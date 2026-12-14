@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import ExitStack
 import dataclasses
+import importlib.util
 import ipaddress
 import json
 from pathlib import Path
@@ -20,7 +21,30 @@ import device_vpn
 import vpn_helper
 from android_fixture import relay_process, SSH
 from test_core import Fixture
-from vpn_bridge import DatagramRelay, PacketBridge, SUCCESS
+from vpn_bridge import DatagramRelay, PacketBridge, RELAY, SUCCESS
+
+
+class RemoteAddressTests(unittest.IsolatedAsyncioTestCase):
+    async def test_remote_ipv4_preference_preserves_single_stack_and_private_names(self):
+        source = importlib.util.spec_from_file_location("test_remote_relay", RELAY)
+        relay = importlib.util.module_from_spec(source)
+        source.loader.exec_module(relay)
+        v4 = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.11", 0))
+        v6 = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::1", 0, 0, 0))
+        loop = asyncio.get_running_loop()
+        for answers, expected in (([v6, v4], "192.0.2.11"), ([v4, v6], None),
+                                  ([v4], None), ([v6], None), ([], None)):
+            with mock.patch.object(loop, "getaddrinfo", new=mock.AsyncMock(return_value=answers)):
+                self.assertEqual(await relay.preferred_ipv4("fixture.company.test"), expected)
+        with mock.patch.object(loop, "getaddrinfo", new=mock.AsyncMock(side_effect=socket.gaierror())):
+            self.assertIsNone(await relay.preferred_ipv4("fixture.company.test"))
+
+    async def test_ip_literals_do_not_use_the_lookup_channel(self):
+        udp = DatagramRelay()
+        udp.pump = asyncio.get_running_loop().create_future()
+        for literal in ("192.0.2.11", "2001:db8::1"):
+            self.assertEqual(await udp.tcp_target(literal), literal)
+        self.assertFalse(udp.lookups)
 
 
 async def connect(bridge, request):
@@ -60,6 +84,35 @@ class PacketTests(unittest.IsolatedAsyncioTestCase):
                 writer.close()
                 await writer.wait_closed()
 
+    async def test_bridge_shutdown_closes_an_unfinished_handshake(self):
+        self.bridge.connection = object()
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        try:
+            writer.write(b"\x05\x01\x02")
+            self.assertEqual(await asyncio.wait_for(reader.readexactly(2), 2), b"\x05\x02")
+            await asyncio.wait_for(self.bridge.close(), 2)
+            self.assertFalse(self.bridge.clients)
+            self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"")
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async def test_device_close_requires_helper_confirmation(self):
+        for reply in (b"STOPPED\n", b"READY\nSTOPPED\n", b"CLEANUP_ERROR\n", b""):
+            with self.subTest(reply=reply):
+                vpn = device_vpn.DeviceVPN(self.fail)
+                vpn.reader = asyncio.StreamReader()
+                vpn.reader.feed_data(reply)
+                vpn.reader.feed_eof()
+                vpn.writer = mock.Mock(drain=mock.AsyncMock())
+                if reply.endswith(b"STOPPED\n"):
+                    await vpn.close()
+                else:
+                    with self.assertRaises(core.TunnelFailure):
+                        await vpn.close()
+                vpn.writer.write.assert_called_once_with(b"STOP\n")
+                vpn.writer.close.assert_called_once()
+
     async def test_control_connection_remains_open_when_listener_closes(self):
         import threading
         errors = []
@@ -93,6 +146,35 @@ class PacketTests(unittest.IsolatedAsyncioTestCase):
         w.close()
         await w.wait_closed()
 
+    async def test_hostname_forwarding_still_works_when_numeric_destination_is_rejected(self):
+        name = "dualstack.company.test"
+        calls = []
+
+        async def echo(reader, writer):
+            writer.write(await reader.readexactly(4))
+            await writer.drain()
+            writer.close()
+
+        async with await asyncio.start_server(echo, "127.0.0.1", 0) as local:
+            async def open_channel(host, port, encoding=None):
+                calls.append((host, port))
+                if host != name:
+                    raise asyncssh.ChannelOpenError(1, "Name required")
+                return await asyncio.open_connection("127.0.0.1", local.sockets[0].getsockname()[1])
+
+            self.bridge.connection = mock.Mock(open_connection=open_channel)
+            self.bridge.udp = mock.Mock(tcp_target=mock.AsyncMock(return_value="192.0.2.123"))
+            request = b"\x05\x01\0\x03" + bytes([len(name)]) + name.encode() + struct.pack("!H", 443)
+            reader, writer = await connect(self.bridge, request)
+            try:
+                self.assertEqual(await asyncio.wait_for(reader.readexactly(10), 3), SUCCESS)
+                writer.write(b"echo")
+                self.assertEqual(await asyncio.wait_for(reader.readexactly(4), 3), b"echo")
+                self.assertEqual(calls, [("192.0.2.123", 443), (name, 443)])
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
     @unittest.skipIf(sys.platform == "win32", "The remote relay targets POSIX SSH servers")
     async def test_two_udp_associations_share_one_real_ssh_channel(self):
         echo, _ = await asyncio.get_running_loop().create_datagram_endpoint(Echo, local_addr=("127.0.0.1",0))
@@ -119,7 +201,16 @@ class PacketTests(unittest.IsolatedAsyncioTestCase):
                     w.close()
                     await w.wait_closed()
             try:
-                await asyncio.gather(exchange(b"one"), exchange(b"two"*400))
+                results = await asyncio.gather(exchange(b"one"), exchange(b"two"*400),
+                                               udp.tcp_target("dualstack.company.test"),
+                                               udp.tcp_target("dualstack.company.test"))
+                self.assertEqual(results[2], "192.0.2.123")
+                self.assertEqual(results[2], results[3])
+                self.assertIn("dualstack.company.test", udp.cache)
+                self.assertFalse(udp.lookups)
+                sequence = udp.sequence
+                self.assertEqual(await udp.tcp_target("dualstack.company.test"), results[2])
+                self.assertEqual(udp.sequence, sequence)
             finally:
                 await self.bridge.detach()
                 await udp.close()
@@ -147,6 +238,23 @@ class RouteTests(unittest.TestCase):
             args[index] = value
             with self.assertRaises(ValueError):
                 vpn_helper.settings(json.dumps(args))
+
+    def test_linux_preserves_ssh_policy_without_excluding_other_ports(self):
+        for address in ('192.0.2.42', '2001:db8::42'):
+            peer = ipaddress.ip_address(address)
+            with self.subTest(address=address), mock.patch.object(vpn_helper, 'run', return_value='[]') as run:
+                with ExitStack() as stack:
+                    vpn_helper.Network(stack, peer, 2222).linux()
+                    rules = [call.args for call in run.call_args_list if call.args[2:6] == ('rule','add','pref','3')]
+                    self.assertEqual(len(rules), 2)
+                    for rule in rules:
+                        selector = rule[6:-2]
+                        if rule[1] == f'-{peer.version}':
+                            self.assertEqual(selector, ('not','to',address,'ipproto','tcp','dport','2222'))
+                        else:
+                            self.assertEqual(selector, ())
+                for rule in rules:
+                    run.assert_any_call(*rule[:3], 'del', *rule[4:])
 
     def test_failure_after_install_restores_both_route_families_and_firewall(self):
         commands = []

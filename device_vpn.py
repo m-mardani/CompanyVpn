@@ -99,21 +99,25 @@ class DeviceVPN:
             raise TunnelFailure("Device VPN needs administrator permission and a working routing helper.", False) from exc
 
     async def close(self):
+        async def wait_for_cleanup():
+            self.writer.write(b"STOP\n")
+            await self.writer.drain()
+            # A cancelled startup may still have a READY or ERROR line queued.
+            while True:
+                status = await self.reader.readline()
+                if status == b"STOPPED\n":
+                    return
+                if not status or status == b"CLEANUP_ERROR\n":
+                    raise OSError
+
         try:
             if self.monitor:
                 self.monitor.cancel()
                 await asyncio.gather(self.monitor, return_exceptions=True)
             if self.writer:
-                self.writer.write(b"STOP\n")
-                await self.writer.drain()
-                for _ in range(3):
-                    status = await asyncio.wait_for(self.reader.readline(), 45)
-                    if status == b"STOPPED\n":
-                        break
-                    if not status or status == b"CLEANUP_ERROR\n":
-                        raise OSError
-        except (OSError, asyncio.TimeoutError):
-            self.log("VPN cleanup could not be confirmed. Check network settings before reconnecting.")
+                await asyncio.wait_for(wait_for_cleanup(), timeout=45)
+        except (OSError, asyncio.TimeoutError) as exc:
+            raise TunnelFailure("VPN cleanup could not be confirmed. Check network settings before reconnecting.", False) from exc
         finally:
             if self.writer:
                 self.writer.close()

@@ -5,8 +5,11 @@ import com.jcraft.jsch.*;
 /** A new host is recorded once. A changed key or key algorithm is rejected. */
 final class TofuHostKeys implements HostKeyRepository {
     private final HostKeyRepository store;
-    TofuHostKeys(HostKeyRepository delegate) { store=delegate; }
+    private final WifiRelay relay;
+    TofuHostKeys(HostKeyRepository delegate) { this(delegate,null); }
+    TofuHostKeys(HostKeyRepository delegate,WifiRelay relay) { store=delegate;this.relay=relay; }
     public synchronized int check(String host,byte[] key) {
+        if(relay!=null&&!relay.matches(key))return CHANGED;
         int result=store.check(host,key);
         if(result!=NOT_INCLUDED)return result;
         HostKey[] existing=store.getHostKey(host,null);
